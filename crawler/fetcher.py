@@ -250,7 +250,7 @@ class DouyinLiveWebFetcher:
         'WebcastEmojiChatMessage',
     }
 
-    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None):
+    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None, user_agent=None):
         """
         直播间弹幕抓取对象
         :param live_id: 直播间的直播id，打开直播间web首页的链接如：https://live.douyin.com/261378947940，
@@ -259,6 +259,7 @@ class DouyinLiveWebFetcher:
         :param proxy_enabled: 是否启用代理（None则从配置文件读取）
         :param proxy_url: 代理URL（None则从配置文件读取）
         :param douyin_cookie: 已登录 live.douyin.com 后取得的 Cookie（None则从配置文件读取）
+        :param user_agent: 可选独立 User-Agent（None则使用全局默认配置）
         """
         # 默认JS文件路径
         if abogus_file is None:
@@ -283,7 +284,7 @@ class DouyinLiveWebFetcher:
         self.live_id = live_id
         self.host = "https://www.douyin.com/"
         self.live_url = "https://live.douyin.com/"
-        self.user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
+        self.user_agent = (user_agent or '').strip() or config.WS_USER_AGENT
         self.douyin_cookie = (douyin_cookie if douyin_cookie is not None else config.DOUYIN_COOKIE).strip()
         self._configured_cookies = self._parse_cookie(self.douyin_cookie)
         self.__ttwid = self._configured_cookies.get('ttwid')
@@ -294,10 +295,16 @@ class DouyinLiveWebFetcher:
             self.session.cookies.update(self._configured_cookies)
             self.headers['Cookie'] = self._build_cookie_header()
 
-        # 代理配置
-        self.proxy_enabled = proxy_enabled if proxy_enabled is not None else config.PROXY_ENABLED
-        self.proxy_url = proxy_url if proxy_url is not None else config.get_proxy_url()
-        self.proxies = config.get_proxy_config()
+        # 代理配置（允许单 Cookie 指定独立 proxy_url 覆盖全局配置）
+        explicit_proxy = (proxy_url or '').strip() if isinstance(proxy_url, str) else None
+        if explicit_proxy:
+            self.proxy_enabled = True if proxy_enabled is None else bool(proxy_enabled)
+            self.proxy_url = explicit_proxy
+            self.proxies = {'http': explicit_proxy, 'https': explicit_proxy} if self.proxy_enabled else None
+        else:
+            self.proxy_enabled = proxy_enabled if proxy_enabled is not None else config.PROXY_ENABLED
+            self.proxy_url = proxy_url if proxy_url is not None else config.get_proxy_url()
+            self.proxies = config.get_proxy_config() if self.proxy_enabled else None
 
         if self.proxy_enabled and self.proxies:
             self.session.proxies.update(self.proxies)
@@ -341,10 +348,13 @@ class DouyinLiveWebFetcher:
             headers['Cookie'] = cookie
         return headers
 
-    def update_douyin_cookie(self, douyin_cookie: str):
+    def update_douyin_cookie(self, douyin_cookie: str, user_agent: str = None):
         """
-        更新运行中的 Cookie 配置，供后续 HTTP 请求和下一次 WebSocket 重连使用。
+        更新运行中的 Cookie（及可选 User-Agent）配置，供后续 HTTP 请求和下一次 WebSocket 重连使用。
         """
+        if user_agent is not None:
+            self.user_agent = user_agent.strip() or config.WS_USER_AGENT
+            self.headers['User-Agent'] = self.user_agent
         self.douyin_cookie = (douyin_cookie or '').strip()
         self._configured_cookies = self._parse_cookie(self.douyin_cookie)
         self.__ttwid = self._configured_cookies.get('ttwid')
@@ -837,11 +847,12 @@ class DouyinLiveWebFetcher:
         self._reset_websocket_watchdog_state()
         self._start_websocket_watchdog()
         try:
-            # 代理配置
+            # 代理配置（优先解析实例级 proxy_url，兼容全局代理配置）
             if self.proxy_enabled and self.proxy_url:
-                proxy_host = config.PROXY_HOST
-                proxy_port = config.PROXY_PORT
-                proxy_type = config.PROXY_TYPE  # http, socks4, or socks5
+                parsed_proxy = urllib.parse.urlparse(self.proxy_url)
+                proxy_host = parsed_proxy.hostname or config.PROXY_HOST
+                proxy_port = parsed_proxy.port or config.PROXY_PORT
+                proxy_type = parsed_proxy.scheme or config.PROXY_TYPE  # http, socks4, or socks5
                 self.log.info(f"WebSocket 使用代理: {proxy_type}://{proxy_host}:{proxy_port}")
                 self.ws.run_forever(
                     http_proxy_host=proxy_host,

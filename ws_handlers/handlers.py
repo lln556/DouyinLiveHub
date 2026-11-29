@@ -76,7 +76,7 @@ class WebDouyinLiveFetcher:
     """
 
     def __init__(self, live_id: str, data_service, socketio_instance, monitored_room: 'MonitoredRoom',
-                 proxy_enabled=None, proxy_url=None):
+                 proxy_enabled=None, proxy_url=None, douyin_cookie=None, cookie_id=None, user_agent=None):
         """
         初始化
         :param live_id: 直播间ID（作为唯一标识）
@@ -85,6 +85,9 @@ class WebDouyinLiveFetcher:
         :param monitored_room: MonitoredRoom实例
         :param proxy_enabled: 是否启用代理（None则从配置文件读取）
         :param proxy_url: 代理URL（None则从配置文件读取）
+        :param douyin_cookie: 可选指定 Cookie（多 Cookie 池分配时传入）
+        :param cookie_id: 可选 Cookie 池条目 ID
+        :param user_agent: 可选独立 User-Agent
         """
         from crawler import DouyinLiveWebFetcher
 
@@ -92,6 +95,7 @@ class WebDouyinLiveFetcher:
         self.data_service = data_service
         self.monitored_room = monitored_room
         self.socketio = socketio_instance
+        self.cookie_id = cookie_id
 
         # 代理配置
         self.proxy_enabled = proxy_enabled if proxy_enabled is not None else config.PROXY_ENABLED
@@ -100,8 +104,13 @@ class WebDouyinLiveFetcher:
         # 初始化房间级日志器
         self.log = get_logger("handlers", live_id)
 
-        # 创建核心抓取器实例，传递代理配置
-        self._fetcher = DouyinLiveWebFetcher(live_id, proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url)
+        # 创建核心抓取器实例，传递代理与可选 Cookie 池凭证
+        fetcher_kwargs = dict(proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url)
+        if douyin_cookie is not None:
+            fetcher_kwargs['douyin_cookie'] = douyin_cookie
+        if user_agent is not None:
+            fetcher_kwargs['user_agent'] = user_agent
+        self._fetcher = DouyinLiveWebFetcher(live_id, **fetcher_kwargs)
 
         # 设置回调函数
         self._fetcher._wsOnMessage = self._wsOnMessage
@@ -175,10 +184,16 @@ class WebDouyinLiveFetcher:
         """停止WebSocket连接"""
         self._fetcher.stop()
 
-    def update_douyin_cookie(self, douyin_cookie: str, reconnect: bool = False):
+    def update_douyin_cookie(self, douyin_cookie: str, reconnect: bool = False,
+                             cookie_id: str = None, user_agent: str = None):
         """更新 Cookie，并可断开当前 WebSocket 触发重连。"""
-        self._fetcher.update_douyin_cookie(douyin_cookie)
-        if reconnect and hasattr(self._fetcher, 'ws'):
+        if cookie_id is not None:
+            self.cookie_id = cookie_id
+        if user_agent is not None:
+            self._fetcher.update_douyin_cookie(douyin_cookie, user_agent=user_agent)
+        else:
+            self._fetcher.update_douyin_cookie(douyin_cookie)
+        if reconnect and hasattr(self._fetcher, 'ws') and self._fetcher.ws is not None:
             try:
                 self._fetcher.ws.close()
             except Exception as e:

@@ -360,10 +360,22 @@ PROXY_TYPE = os.getenv('PROXY_TYPE', 'http')  # http or socks5
 - `GET /api/proxy` - 获取代理配置
 - `POST /api/proxy` - 更新代理配置（仅运行时）
 
-### Cookie 配置与测活
-- `GET /api/douyin-cookie` - 获取 Cookie 配置状态与健康状态（含 health 字段）
-- `POST /api/douyin-cookie` - 更新 Cookie（更新后自动测活，响应含 health）
+### Cookie 配置、池管理与测活
+- `GET /api/douyin-cookie` - 获取 Cookie 配置状态与健康状态（含 health 与 pool 摘要，兼容旧接口）
+- `POST /api/douyin-cookie` - 更新单 Cookie（更新后自动测活，响应含 health，兼容旧接口）
 - `POST /api/douyin-cookie/check` - 手动触发 Cookie 测活
+- `GET /api/cookie-pool` - 获取多 Cookie 池配置、策略列表与脱敏条目（含绑定房间）
+- `PUT /api/cookie-pool/settings` - 更新轮询策略（`round_robin` / `least_loaded` / `failover`）、`auto_failover`、`cooldown_seconds`
+- `POST /api/cookie-pool/entries` - 向池中添加新 Cookie（支持可选独立 `user_agent` / `proxy_url` / `note` 与即时测活）
+- `PUT /api/cookie-pool/entries/<cookie_id>` - 编辑条目元数据、启停或替换 Cookie
+- `DELETE /api/cookie-pool/entries/<cookie_id>` - 删除条目并自动故障切换其绑定的活跃房间
+- `POST /api/cookie-pool/entries/<cookie_id>/check` - 单条目手动测活
+- `POST /api/cookie-pool/check` - 全池批量测活
+- `POST /api/cookie-pool/rotate` - 手动按当前策略重新分配活跃房间 Cookie
+
+> **多 Cookie 轮询扩展点 (`services/cookie_pool.py`)**：
+> - 自定义策略：继承 `CookieSelectionStrategy` 并调用 `register_strategy()` 注册。
+> - 自定义存储：继承 `CookiePoolStore` 替换默认 `JsonFileCookiePoolStore`（默认原子写入 `data/cookie_pool.json`，权限 `0600`）。
 
 ---
 

@@ -10,8 +10,12 @@ const app = new Vue({
         addingRoom: false,
         savingProxy: false,
         cookieSaving: false,
+        cookiePoolSaving: false,
         cookieChecking: false,
+        cookieRotating: false,
         busyRooms: {},
+        busyCookieEntries: {},
+        cookieFormError: '',
         refreshTimer: null,
         refreshInFlight: false,
         statusFilter: 'all',  // 'all' | 'monitoring' | 'waiting' | 'stopped'
@@ -41,10 +45,37 @@ const app = new Vue({
                 last_check_time: null,
                 last_ok_time: null,
                 last_error: null
-            }
+            },
+            pool: null
+        },
+        cookiePool: {
+            strategy: 'round_robin',
+            available_strategies: [],
+            auto_failover: true,
+            cooldown_seconds: 300,
+            total_count: 0,
+            enabled_count: 0,
+            healthy_count: 0,
+            suspect_count: 0,
+            dead_count: 0,
+            unknown_count: 0,
+            cooling_count: 0,
+            aggregate_status: 'unconfigured',
+            entries: []
+        },
+        cookiePoolSettings: {
+            strategy: 'round_robin',
+            auto_failover: true,
+            cooldown_seconds: '300'
         },
         cookieForm: {
+            label: '',
             cookie: '',
+            user_agent: '',
+            proxy_url: '',
+            note: '',
+            probe_now: true,
+            rebalance: false,
             reconnect_active: true
         }
     },
@@ -71,7 +102,7 @@ const app = new Vue({
         showCookieModal(val) {
             this.$nextTick(() => {
                 window.HubUI.syncModalDialog(this.$refs.cookieModal, val, {
-                    getClosedBy: () => (this.cookieSaving ? 'none' : 'any'),
+                    getClosedBy: () => ((this.cookieSaving || this.cookiePoolSaving) ? 'none' : 'any'),
                     onDismiss: () => this.closeCookieModal()
                 });
             });
@@ -110,14 +141,29 @@ const app = new Vue({
             return this.douyinCookie?.health || { status: 'unknown' };
         },
         cookieHealthText() {
-            if (!this.douyinCookie.configured) return '未配置';
-            const map = { healthy: '正常', suspect: '确认中', dead: '已失活', unknown: '未知' };
-            return map[this.cookieHealth.status] || '未知';
+            const pool = this.douyinCookie?.pool || this.cookieHealth?.pool || null;
+            if (!this.douyinCookie.configured && (!pool || pool.enabled_count === 0)) return '未配置';
+            const map = { healthy: '正常', suspect: '确认中', dead: '已失活', unknown: '未知', unconfigured: '未配置' };
+            const base = map[this.cookieHealth.status] || '未知';
+            if (pool && pool.total_count > 1) {
+                return `${base} · ${pool.healthy_count}/${pool.enabled_count}`;
+            }
+            return base;
         },
         cookiePillClass() {
             if (!this.douyinCookie.configured) return '';
             const map = { healthy: 'is-ready', suspect: 'is-warn', dead: 'is-danger' };
             return map[this.cookieHealth.status] || '';
+        },
+        cookiePoolStrategies() {
+            if (Array.isArray(this.cookiePool.available_strategies) && this.cookiePool.available_strategies.length > 0) {
+                return this.cookiePool.available_strategies;
+            }
+            return [
+                { id: 'round_robin', label: '顺序轮询', description: '按顺序依次分配可用 Cookie。' },
+                { id: 'least_loaded', label: '最少负载', description: '优先分配给挂载房间最少的 Cookie。' },
+                { id: 'failover', label: '主备切换', description: '固定优先主 Cookie，失活时自动顺延。' }
+            ];
         },
         extractedLiveIdPreview() {
             return window.HubUI.extractLiveId(this.newRoom.live_id);
@@ -164,7 +210,7 @@ const app = new Vue({
             if (
                 (kind === 'add' && this.addingRoom) ||
                 (kind === 'proxy' && this.savingProxy) ||
-                (kind === 'cookie' && this.cookieSaving)
+                (kind === 'cookie' && (this.cookieSaving || this.cookiePoolSaving))
             ) {
                 event.preventDefault();
             }
@@ -313,16 +359,303 @@ const app = new Vue({
                 this.showProxyModal = false;
             }
         },
+        isCookieEntryBusy(cookieId) {
+            return Boolean(this.busyCookieEntries[cookieId]);
+        },
+        setCookieEntryBusy(cookieId, busy) {
+            if (busy) {
+                this.$set(this.busyCookieEntries, cookieId, true);
+            } else {
+                this.$delete(this.busyCookieEntries, cookieId);
+            }
+        },
+        applyCookiePoolData(poolData, healthData = null) {
+            if (!poolData || typeof poolData !== 'object') return;
+            this.cookiePool = {
+                ...this.cookiePool,
+                ...poolData,
+                entries: Array.isArray(poolData.entries) ? poolData.entries : []
+            };
+            this.cookiePoolSettings = {
+                strategy: this.cookiePool.strategy || 'round_robin',
+                auto_failover: Boolean(this.cookiePool.auto_failover),
+                cooldown_seconds: String(this.cookiePool.cooldown_seconds ?? 300)
+            };
+            const nextHealth = healthData || poolData.health || this.douyinCookie.health;
+            this.douyinCookie = {
+                ...this.douyinCookie,
+                configured: this.cookiePool.enabled_count > 0 || this.douyinCookie.configured,
+                health: nextHealth,
+                pool: {
+                    strategy: this.cookiePool.strategy,
+                    total_count: this.cookiePool.total_count,
+                    enabled_count: this.cookiePool.enabled_count,
+                    healthy_count: this.cookiePool.healthy_count,
+                    suspect_count: this.cookiePool.suspect_count,
+                    dead_count: this.cookiePool.dead_count,
+                    cooling_count: this.cookiePool.cooling_count
+                }
+            };
+        },
+        async loadCookiePool() {
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/cookie-pool');
+                if (ok && data) {
+                    this.applyCookiePoolData(data, data.health);
+                }
+            } catch (error) {
+                console.error('加载 Cookie 池失败:', error);
+            }
+        },
+        getPoolEntryStatusText(entry) {
+            if (!entry.enabled) return '已停用';
+            if (entry.in_cooldown) return `冷却中 (${entry.cooldown_remaining_seconds}s)`;
+            const map = { healthy: '正常', suspect: '确认中', dead: '已失活', unknown: '未测活' };
+            return map[entry.status] || '未知';
+        },
+        getPoolEntryBadgeClass(entry) {
+            if (!entry.enabled) return 'is-stopped';
+            if (entry.in_cooldown || entry.status === 'suspect') return 'is-waiting';
+            if (entry.status === 'healthy') return 'is-ok';
+            if (entry.status === 'dead') return 'is-error';
+            return 'is-stopped';
+        },
+        async saveCookiePoolSettings() {
+            if (this.cookiePoolSaving) return;
+            const rawCd = String(this.cookiePoolSettings.cooldown_seconds ?? '').trim();
+            if (!/^\d+$/.test(rawCd)) {
+                window.HubUI.toast('冷却时间必须为非负整数（0-86400 秒）', 'warning');
+                return;
+            }
+            const cooldownSeconds = Number(rawCd);
+            if (cooldownSeconds < 0 || cooldownSeconds > 86400) {
+                window.HubUI.toast('冷却时间必须在 0-86400 秒之间', 'warning');
+                return;
+            }
+            this.cookiePoolSaving = true;
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/cookie-pool/settings', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        strategy: this.cookiePoolSettings.strategy,
+                        auto_failover: Boolean(this.cookiePoolSettings.auto_failover),
+                        cooldown_seconds: cooldownSeconds
+                    })
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    const persistWarn = data.persisted ? '' : '（持久化失败，仅当前运行时生效）';
+                    window.HubUI.toast(`轮询策略已保存${persistWarn}`, data.persisted ? 'success' : 'warning');
+                } else {
+                    window.HubUI.toast(data.error || '保存策略失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('保存策略失败: ' + error.message, 'error');
+            } finally {
+                this.cookiePoolSaving = false;
+            }
+        },
+        async addPoolCookie() {
+            if (this.cookieSaving) return;
+            const cookie = (this.cookieForm.cookie || '').trim();
+            if (!cookie) {
+                this.cookieFormError = '请粘贴完整的抖音 Cookie 字符串';
+                this.$refs.cookieTextarea?.focus();
+                return;
+            }
+            this.cookieFormError = '';
+            this.cookieSaving = true;
+            try {
+                const payload = {
+                    label: this.cookieForm.label,
+                    cookie,
+                    user_agent: this.cookieForm.user_agent || null,
+                    proxy_url: this.cookieForm.proxy_url || null,
+                    note: this.cookieForm.note,
+                    probe_now: Boolean(this.cookieForm.probe_now),
+                    rebalance: Boolean(this.cookieForm.rebalance)
+                };
+                const { ok, data } = await window.HubUI.requestJson('/api/cookie-pool/entries', {
+                    method: 'POST',
+                    timeoutMs: 30000,
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    this.cookieForm = {
+                        ...this.cookieForm,
+                        label: '',
+                        cookie: '',
+                        user_agent: '',
+                        proxy_url: '',
+                        note: ''
+                    };
+                    const entryStatus = data.entry?.status;
+                    const probeText = this.cookieForm.probe_now
+                        ? (entryStatus === 'healthy' ? '，测活通过' : (entryStatus === 'dead' ? '，但测活未通过' : ''))
+                        : '';
+                    const toastType = entryStatus === 'dead' ? 'warning' : 'success';
+                    window.HubUI.toast(`已添加「${data.entry?.label || 'Cookie'}」${probeText}`, toastType, 4200);
+                    await this.loadCookieConfig();
+                } else {
+                    this.cookieFormError = data.error || '添加失败';
+                    window.HubUI.toast(data.error || '添加失败', 'error');
+                }
+            } catch (error) {
+                this.cookieFormError = error.message;
+                window.HubUI.toast('添加失败: ' + error.message, 'error');
+            } finally {
+                this.cookieSaving = false;
+            }
+        },
+        async checkPoolEntry(entry) {
+            if (!entry || this.isCookieEntryBusy(entry.id)) return;
+            this.setCookieEntryBusy(entry.id, true);
+            try {
+                const { ok, data } = await window.HubUI.requestJson(`/api/cookie-pool/entries/${encodeURIComponent(entry.id)}/check`, {
+                    method: 'POST',
+                    timeoutMs: 30000
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    const status = data.entry?.status;
+                    const rotatedText = data.rotated_rooms > 0 ? `，已自动切换 ${data.rotated_rooms} 个房间` : '';
+                    window.HubUI.toast(
+                        status === 'healthy'
+                            ? `「${entry.label}」测活通过`
+                            : `「${entry.label}」当前不可用${rotatedText}`,
+                        status === 'healthy' ? 'success' : 'warning'
+                    );
+                } else {
+                    window.HubUI.toast(data.error || '测活失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('测活失败: ' + error.message, 'error');
+            } finally {
+                this.setCookieEntryBusy(entry.id, false);
+            }
+        },
+        async togglePoolEntry(entry) {
+            if (!entry || this.isCookieEntryBusy(entry.id)) return;
+            this.setCookieEntryBusy(entry.id, true);
+            try {
+                const { ok, data } = await window.HubUI.requestJson(`/api/cookie-pool/entries/${encodeURIComponent(entry.id)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: !entry.enabled, probe_now: false })
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    const actionText = entry.enabled ? '已停用' : '已启用';
+                    const rotatedText = data.rotated_rooms > 0 ? `，已切换 ${data.rotated_rooms} 个房间` : '';
+                    window.HubUI.toast(`${actionText}「${entry.label}」${rotatedText}`, 'info');
+                    await this.loadCookieConfig();
+                } else {
+                    window.HubUI.toast(data.error || '操作失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('操作失败: ' + error.message, 'error');
+            } finally {
+                this.setCookieEntryBusy(entry.id, false);
+            }
+        },
+        async deletePoolEntry(entry) {
+            if (!entry || this.isCookieEntryBusy(entry.id)) return;
+            const confirmed = await window.HubUI.confirm({
+                title: '删除 Cookie',
+                message: `确定从轮询池删除「${entry.label}」吗？若该 Cookie 正在挂载直播间，将自动切换到其他可用 Cookie。`,
+                confirmText: '确认删除',
+                danger: true
+            });
+            if (!confirmed) return;
+
+            this.setCookieEntryBusy(entry.id, true);
+            try {
+                const { ok, data } = await window.HubUI.requestJson(`/api/cookie-pool/entries/${encodeURIComponent(entry.id)}`, {
+                    method: 'DELETE'
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    window.HubUI.toast(`已删除「${entry.label}」`, 'info');
+                    await this.loadCookieConfig();
+                } else {
+                    window.HubUI.toast(data.error || '删除失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('删除失败: ' + error.message, 'error');
+            } finally {
+                this.setCookieEntryBusy(entry.id, false);
+            }
+        },
+        async checkAllPoolCookies() {
+            if (this.cookieChecking) return;
+            if (this.cookiePool.total_count === 0) {
+                return this.checkCookieHealth();
+            }
+            this.cookieChecking = true;
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/cookie-pool/check', {
+                    method: 'POST',
+                    timeoutMs: 60000
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    const healthy = data.pool?.healthy_count || 0;
+                    const enabled = data.pool?.enabled_count || 0;
+                    window.HubUI.toast(
+                        `测活完成：${healthy}/${enabled} 个 Cookie 可用`,
+                        healthy > 0 ? 'success' : 'warning'
+                    );
+                } else {
+                    window.HubUI.toast(data.error || '测活失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('测活失败: ' + error.message, 'error');
+            } finally {
+                this.cookieChecking = false;
+            }
+        },
+        async rotatePoolRooms() {
+            if (this.cookieRotating) return;
+            this.cookieRotating = true;
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/cookie-pool/rotate', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ reconnect_active: true })
+                });
+                if (ok) {
+                    this.applyCookiePoolData(data.pool, data.health);
+                    window.HubUI.toast(`已按当前策略轮换 ${data.rotated_rooms} 个活跃房间`, 'success');
+                } else {
+                    window.HubUI.toast(data.error || '轮换失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('轮换失败: ' + error.message, 'error');
+            } finally {
+                this.cookieRotating = false;
+            }
+        },
         openCookieModal() {
             this.cookieForm = {
+                label: '',
                 cookie: '',
+                user_agent: '',
+                proxy_url: '',
+                note: '',
+                probe_now: true,
+                rebalance: false,
                 reconnect_active: true
             };
+            this.cookieFormError = '';
             this.showCookieModal = true;
             this.loadCookieConfig();
+            this.loadCookiePool();
         },
         closeCookieModal() {
-            if (!this.cookieSaving) {
+            if (!this.cookieSaving && !this.cookiePoolSaving) {
                 this.showCookieModal = false;
             }
         },
@@ -418,10 +751,12 @@ const app = new Vue({
                     this.douyinCookie = {
                         configured: data.configured,
                         length: data.length,
-                        health: data.health || this.douyinCookie.health
+                        health: data.health || this.douyinCookie.health,
+                        pool: null
                     };
                     this.cookieForm.cookie = '';
                     this.cookieSaving = false;
+                    await this.loadCookiePool();
                     this.closeCookieModal();
                     window.HubUI.toast(`Cookie 已清空（同步 ${data.updated_rooms} 个房间）`, 'info');
                 } else {

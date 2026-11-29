@@ -105,5 +105,6 @@ EXPORT_IGNORE_DATA = true
 # Private runtime state and database backups
 data/backups/
 data/.secret_key
+data/cookie_pool.json
 core
 core.*

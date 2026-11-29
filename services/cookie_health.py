@@ -30,15 +30,20 @@ class CookieProbeResult:
     """单次探测结果。outcome: alive(登录态有效) / dead(明确未登录) / inconclusive(无法判定)"""
     outcome: str
     detail: str
+    account_id: Optional[str] = None
 
 
-def probe_douyin_cookie(cookie: str, proxies: Optional[dict] = None) -> CookieProbeResult:
+def probe_douyin_cookie(
+    cookie: str,
+    proxies: Optional[dict] = None,
+    user_agent: Optional[str] = None,
+) -> CookieProbeResult:
     """
     用给定 Cookie 请求抖音登录态自检接口，判定登录态是否有效。
     网络错误、5xx、响应不可解析 → inconclusive（不可作为失活证据）。
     """
     headers = {
-        'User-Agent': config.WS_USER_AGENT,
+        'User-Agent': (user_agent or '').strip() or config.WS_USER_AGENT,
         'Referer': 'https://live.douyin.com/',
         'Cookie': cookie,
     }
@@ -64,7 +69,7 @@ def probe_douyin_cookie(cookie: str, proxies: Optional[dict] = None) -> CookiePr
         return CookieProbeResult('inconclusive', '响应用户信息格式异常')
     user_id = str(user.get('id_str') or '')
     if status_code == 0 and user_id not in ('', '0'):
-        return CookieProbeResult('alive', f'登录用户 id={user_id}')
+        return CookieProbeResult('alive', f'登录用户 id={user_id}', account_id=user_id)
     # 20003 已经由自检接口实测确认为未登录；8 保留既有判定兼容。
     if status_code in (0, 8, 20003):
         return CookieProbeResult('dead', f'未检测到登录态 (status_code={status_code})')
@@ -74,15 +79,18 @@ def probe_douyin_cookie(cookie: str, proxies: Optional[dict] = None) -> CookiePr
 class CookieHealthService:
     """
     Cookie 健康状态机（内存态，重启后回到初始状态由首次探测刷新）。
+    支持传统单 Cookie 与多 Cookie 池（CookiePoolService）两种模式。
     状态: unconfigured / unknown / healthy / suspect / dead
     """
 
-    def __init__(self, room_manager, data_service):
+    def __init__(self, room_manager, data_service, cookie_pool=None):
         self.room_manager = room_manager
         self.data_service = data_service
+        self.cookie_pool = cookie_pool
         self._lock = threading.RLock()
         self._probe_lock = threading.Lock()  # 串行探测，避免并发结果打乱防抖计数
-        self.status = 'unknown' if config.DOUYIN_COOKIE else 'unconfigured'
+        has_cookie = bool(config.DOUYIN_COOKIE) or bool(cookie_pool and cookie_pool.has_enabled_entries())
+        self.status = 'unknown' if has_cookie else 'unconfigured'
         self.last_check_time = None
         self.last_ok_time = None
         self.last_error = None
@@ -91,15 +99,114 @@ class CookieHealthService:
         self._last_probe_at = None  # time.time()，tick 调度与被动信号限流用
         self._recovery_pending = False
 
+    def _use_pool(self) -> bool:
+        return self.cookie_pool is not None and self.cookie_pool.has_entries()
+
     def snapshot(self) -> dict:
         """当前健康状态快照（API 返回值）。"""
         with self._lock:
-            return {
+            snap = {
                 'status': self.status,
                 'last_check_time': self.last_check_time,
                 'last_ok_time': self.last_ok_time,
                 'last_error': self.last_error,
                 'trigger': self.last_trigger,
+            }
+        if self._use_pool():
+            pool_summary = self.cookie_pool.summary()
+            snap['pool'] = {
+                'strategy': pool_summary['strategy'],
+                'total_count': pool_summary['total_count'],
+                'enabled_count': pool_summary['enabled_count'],
+                'healthy_count': pool_summary['healthy_count'],
+                'suspect_count': pool_summary['suspect_count'],
+                'dead_count': pool_summary['dead_count'],
+                'cooling_count': pool_summary['cooling_count'],
+            }
+        return snap
+
+    def sync_from_pool(self, trigger: str = 'pool_updated') -> dict:
+        """根据多 Cookie 池当前聚合状态刷新全局健康状态，不发网络请求。"""
+        if not self._use_pool():
+            with self._lock:
+                if not config.DOUYIN_COOKIE:
+                    self._set_unconfigured()
+                elif self.status == 'unconfigured':
+                    self.status = 'unknown'
+            return self.snapshot()
+
+        summary = self.cookie_pool.summary()
+        agg = summary['aggregate_status']
+        now_str = get_china_now().strftime('%Y-%m-%d %H:%M:%S')
+        with self._lock:
+            self.last_trigger = trigger
+            if agg == 'unconfigured':
+                self._set_unconfigured()
+            elif agg == 'healthy':
+                self.fail_count = 0
+                self.last_error = None
+                if any(e.get('last_ok_time') for e in summary['entries']):
+                    self.last_ok_time = max(
+                        (e['last_ok_time'] for e in summary['entries'] if e.get('last_ok_time')),
+                        default=self.last_ok_time or now_str,
+                    )
+                self._transition('healthy', trigger, f"可用 {summary['healthy_count']}/{summary['enabled_count']}")
+            elif agg == 'dead':
+                last_err = next((e['last_error'] for e in summary['entries'] if e.get('last_error')), '池内可用 Cookie 均已失活')
+                self.last_error = last_err
+                self._transition('dead', trigger, last_err)
+            elif agg == 'suspect':
+                last_err = next((e['last_error'] for e in summary['entries'] if e.get('last_error')), None)
+                self.last_error = last_err
+                self._transition('suspect', trigger, last_err or 'Cookie 状态待确认')
+            else:
+                self.status = 'unknown'
+        return self.snapshot()
+
+    def _apply_pool_failover(self, newly_dead_ids: list) -> int:
+        """当池内某个 Cookie 刚失活且开启自动切换时，将该 Cookie 绑定的房间切至其它可用 Cookie。"""
+        if not newly_dead_ids or not self.cookie_pool or not self.cookie_pool.auto_failover:
+            return 0
+        rotator = getattr(self.room_manager, 'rotate_cookie_for_rooms', None)
+        if not callable(rotator):
+            return 0
+        rotated_total = 0
+        for dead_id in newly_dead_ids:
+            try:
+                rotated = rotator(dead_cookie_id=dead_id, reconnect_active=True)
+                rotated_total += rotated
+                if rotated > 0:
+                    self.data_service.log_system_event(
+                        None,
+                        'cookie_failover',
+                        message=f'Cookie({dead_id}) 失活，已自动切换 {rotated} 个监控房间到备用 Cookie',
+                    )
+            except Exception as exc:
+                logger.error(f'Cookie({dead_id}) 自动故障切换失败: {exc}')
+        return rotated_total
+
+    def probe_pool_entry(self, cookie_id: str, trigger: str = 'manual', skip_debounce: bool = True) -> Optional[dict]:
+        """探测多 Cookie 池中的单个条目，并在失活时触发自动故障切换。"""
+        if not self.cookie_pool:
+            return None
+        with self._probe_lock:
+            result = self.cookie_pool.probe_entry(cookie_id, trigger=trigger, skip_debounce=skip_debounce)
+            if result is None:
+                return None
+            with self._lock:
+                self._last_probe_at = time.time()
+                self.last_check_time = get_china_now().strftime('%Y-%m-%d %H:%M:%S')
+            rotated = 0
+            if result.get('transitioned_to_dead'):
+                rotated = self._apply_pool_failover([cookie_id])
+            config.DOUYIN_COOKIE = self.cookie_pool.primary_cookie()
+            health = self.sync_from_pool(trigger=trigger)
+            return {
+                'entry': result['entry'],
+                'outcome': result['outcome'],
+                'detail': result['detail'],
+                'rotated_rooms': rotated,
+                'health': health,
             }
 
     def run_probe(self, trigger: str, skip_debounce: bool = False) -> dict:
@@ -108,6 +215,22 @@ class CookieHealthService:
         :param trigger: scheduled / passive / manual / cookie_updated
         :param skip_debounce: True 时单次明确未登录即判 dead（人工确认场景）
         """
+        if self._use_pool():
+            with self._probe_lock:
+                with self._lock:
+                    if not self.cookie_pool.has_enabled_entries():
+                        self._set_unconfigured()
+                        return self.snapshot()
+                    self._last_probe_at = time.time()
+                batch = self.cookie_pool.probe_all(trigger=trigger, skip_debounce=skip_debounce)
+                now_str = get_china_now().strftime('%Y-%m-%d %H:%M:%S')
+                with self._lock:
+                    self.last_check_time = now_str
+                if batch['newly_dead_ids']:
+                    self._apply_pool_failover(batch['newly_dead_ids'])
+                config.DOUYIN_COOKIE = self.cookie_pool.primary_cookie()
+                return self.sync_from_pool(trigger=trigger)
+
         with self._probe_lock:
             with self._lock:
                 cookie = config.DOUYIN_COOKIE
@@ -197,7 +320,12 @@ class CookieHealthService:
         """定时入口（APScheduler 每 COOKIE_HEALTH_TICK_INTERVAL 秒调用一次）。"""
         try:
             with self._lock:
-                if not config.DOUYIN_COOKIE:
+                has_cookie = (
+                    self.cookie_pool.has_enabled_entries()
+                    if self._use_pool()
+                    else bool(config.DOUYIN_COOKIE)
+                )
+                if not has_cookie:
                     self._set_unconfigured()
                     return
                 interval = config.COOKIE_HEALTH_CHECK_INTERVAL

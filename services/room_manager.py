@@ -37,6 +37,7 @@ class MonitoredRoom:
         self.data_lock = threading.RLock()  # 统计、贡献榜和跨重连缓存共用的锁
         self.reconnect_count = 0  # 重连次数
         self.cookie_refresh_requested = False  # Cookie 更新触发的即时重连
+        self.cookie_id = None  # 当前监控连接使用的 Cookie 池条目 ID
         self.last_connect_time = None  # 最后连接时间
         self.offline_check_count = 0  # 连续未开播检测次数（用于判断是否应该结束场次）
 
@@ -176,6 +177,33 @@ class MonitoredRoom:
         except Exception as e:
             logger.error(f"检测直播状态时出错: {e}")
 
+    def _acquire_cookie_lease(self, purpose: str):
+        """从多 Cookie 池获取本次连接或状态轮询应使用的 Cookie 凭证；未启用池时返回 None。"""
+        pool = getattr(self.manager, 'cookie_pool', None)
+        if pool is None or not pool.has_entries():
+            return None
+        return pool.acquire(purpose=purpose, live_id=self.live_id)
+
+    def _release_cookie_binding(self):
+        pool = getattr(self.manager, 'cookie_pool', None)
+        if pool is not None:
+            pool.release_room(self.live_id)
+        self.cookie_id = None
+
+    def _create_temp_fetcher(self, purpose: str = 'status_poll'):
+        from crawler import DouyinLiveWebFetcher
+
+        lease = self._acquire_cookie_lease(purpose)
+        if lease is None:
+            return DouyinLiveWebFetcher(self.live_id)
+        kwargs = {'douyin_cookie': lease.cookie}
+        if lease.user_agent:
+            kwargs['user_agent'] = lease.user_agent
+        if lease.proxy_url:
+            kwargs['proxy_enabled'] = True
+            kwargs['proxy_url'] = lease.proxy_url
+        return DouyinLiveWebFetcher(self.live_id, **kwargs)
+
     def _monitor_loop(self):
         """监控循环（支持自动重连）"""
         from ws_handlers.handlers import WebDouyinLiveFetcher
@@ -183,13 +211,34 @@ class MonitoredRoom:
         try:
             while not self.shutdown_event.is_set():
                 try:
-                    # 创建新的fetcher实例
-                    self.fetcher = WebDouyinLiveFetcher(
-                        self.live_id,
-                        self.manager.data_service,
-                        self.socketio,
-                        self
-                    )
+                    # 创建新的fetcher实例（启用 Cookie 池时按策略分配凭证）
+                    lease = self._acquire_cookie_lease('room_connect')
+                    if lease is not None:
+                        self.cookie_id = lease.cookie_id
+                        fetcher_kwargs = {
+                            'douyin_cookie': lease.cookie,
+                            'cookie_id': lease.cookie_id,
+                        }
+                        if lease.user_agent:
+                            fetcher_kwargs['user_agent'] = lease.user_agent
+                        if lease.proxy_url:
+                            fetcher_kwargs['proxy_enabled'] = True
+                            fetcher_kwargs['proxy_url'] = lease.proxy_url
+                        self.fetcher = WebDouyinLiveFetcher(
+                            self.live_id,
+                            self.manager.data_service,
+                            self.socketio,
+                            self,
+                            **fetcher_kwargs,
+                        )
+                    else:
+                        self.cookie_id = None
+                        self.fetcher = WebDouyinLiveFetcher(
+                            self.live_id,
+                            self.manager.data_service,
+                            self.socketio,
+                            self
+                        )
 
                     # 获取房间状态，只有在直播时才继续连接
                     is_live = self.fetcher.get_room_status()
@@ -381,6 +430,8 @@ class MonitoredRoom:
                     else:
                         break
         finally:
+            if not self._has_been_replaced():
+                self._release_cookie_binding()
             # 线程退出时确保状态正确，防止竞争条件导致状态残留
             if self.shutdown_event.is_set() and not self._has_been_replaced():
                 self.manager.data_service.update_live_room_status(
@@ -416,8 +467,8 @@ class MonitoredRoom:
         while not self.shutdown_event.is_set():
             temp_fetcher = None
             try:
-                # 创建临时 fetcher 用于检测状态
-                temp_fetcher = DouyinLiveWebFetcher(self.live_id)
+                # 创建临时 fetcher 用于检测状态（启用 Cookie 池时按策略轮询）
+                temp_fetcher = self._create_temp_fetcher('status_poll')
                 is_live = temp_fetcher.get_room_status()
                 if self.shutdown_event.is_set():
                     return False
@@ -763,14 +814,16 @@ class MonitoredRoom:
 class RoomManager:
     """管理所有监控房间的生命周期"""
 
-    def __init__(self, data_service: DataService, socketio=None):
+    def __init__(self, data_service: DataService, socketio=None, cookie_pool=None):
         """
         初始化房间管理器
         :param data_service: 数据服务实例
         :param socketio: Socket.IO实例
+        :param cookie_pool: 可选多 Cookie 池服务实例
         """
         self.data_service = data_service
         self.socketio = socketio
+        self.cookie_pool = cookie_pool
         self.active_rooms: Dict[str, MonitoredRoom] = {}  # live_id -> MonitoredRoom
         self.lock = threading.Lock()
 
@@ -1061,6 +1114,90 @@ class RoomManager:
             except Exception as e:
                 logger.warning(f"同步 Cookie 到房间 {live_id} 失败: {e}")
         return updated
+
+    def rotate_cookie_for_rooms(
+        self,
+        dead_cookie_id: Optional[str] = None,
+        reconnect_active: bool = True,
+    ) -> int:
+        """
+        按 Cookie 池策略为运行中房间重新分配或故障切换 Cookie。
+        :param dead_cookie_id: 仅切换当前绑定该失效/停用 Cookie 的房间；None 表示按当前策略全量轮换
+        :param reconnect_active: 是否断开活跃 WebSocket 并立即用新 Cookie 重连
+        :return: 实际切换的房间数量
+        """
+        if self.cookie_pool is None or not self.cookie_pool.has_entries():
+            return 0
+        rotated = 0
+        with self.lock:
+            rooms = list(self.active_rooms.items())
+
+        # 全量轮换前先释放当前绑定，保证 least_loaded 等策略按空负载重新均衡
+        if dead_cookie_id is None:
+            for live_id, monitored_room in rooms:
+                if not monitored_room.shutdown_event.is_set():
+                    self.cookie_pool.release_room(live_id)
+
+        exclude_ids = {dead_cookie_id} if dead_cookie_id else None
+        for live_id, monitored_room in rooms:
+            if monitored_room.shutdown_event.is_set():
+                continue
+            current_id = monitored_room.cookie_id or self.cookie_pool.get_room_binding(live_id)
+            if dead_cookie_id is not None and current_id != dead_cookie_id:
+                continue
+
+            lease = self.cookie_pool.acquire(
+                purpose='room_connect',
+                live_id=live_id,
+                exclude_ids=exclude_ids,
+            )
+            if lease is None:
+                continue
+            if dead_cookie_id is None and current_id is not None and lease.cookie_id == current_id:
+                continue
+
+            monitored_room.cookie_id = lease.cookie_id
+            fetcher = monitored_room.fetcher
+            if fetcher is None:
+                rotated += 1
+                continue
+
+            core = getattr(fetcher, '_fetcher', fetcher)
+            ws = getattr(core, 'ws', None)
+            reconnect = bool(
+                reconnect_active
+                and monitored_room.thread
+                and monitored_room.thread.is_alive()
+                and ws
+                and getattr(ws, 'keep_running', True)
+            )
+            try:
+                if reconnect:
+                    monitored_room.cookie_refresh_requested = True
+                    monitored_room.reconnect_count = 0
+                    self.data_service.update_live_room_reconnect(live_id, 0)
+                if lease.user_agent is not None:
+                    fetcher.update_douyin_cookie(
+                        lease.cookie,
+                        reconnect=reconnect,
+                        cookie_id=lease.cookie_id,
+                        user_agent=lease.user_agent,
+                    )
+                else:
+                    fetcher.update_douyin_cookie(
+                        lease.cookie,
+                        reconnect=reconnect,
+                        cookie_id=lease.cookie_id,
+                    )
+                rotated += 1
+                logger.info(f"房间 {live_id} 已切换 Cookie -> {lease.label}({lease.cookie_id})")
+            except TypeError:
+                # 兼容测试中只接受 (cookie, reconnect=...) 的简化 fetcher stub
+                fetcher.update_douyin_cookie(lease.cookie, reconnect=reconnect)
+                rotated += 1
+            except Exception as e:
+                logger.warning(f"房间 {live_id} 切换 Cookie 失败: {e}")
+        return rotated
 
     def shutdown(self):
         """关闭所有房间"""

@@ -9,6 +9,7 @@ import ipaddress
 import re
 import secrets
 import signal
+import sys
 import tempfile
 import threading
 import time
@@ -30,6 +31,11 @@ from services.data_service import DataService
 from services.room_manager import RoomManager, MonitoredRoom
 from services.scheduler_service import SchedulerService
 from services.cookie_health import CookieHealthService, COOKIE_HEALTH_TICK_INTERVAL
+from services.cookie_pool import (
+    CookiePoolService,
+    JsonFileCookiePoolStore,
+    normalize_cookie,
+)
 from api.rooms import init_rooms_api
 from utils.logger import get_logger
 from utils.status_display import StatusDisplay
@@ -234,14 +240,25 @@ def migrate_database(engine):
 
 migrate_database(data_service.engine)
 
+# 初始化多 Cookie 池服务（测试模式默认不读写生产 data/cookie_pool.json，保留单 Cookie 兼容行为）
+if 'pytest' in sys.modules:
+    cookie_pool_service = CookiePoolService(store=None, initial_cookie='')
+else:
+    cookie_pool_service = CookiePoolService(
+        store=JsonFileCookiePoolStore(Path(config.COOKIE_POOL_FILE)),
+        initial_cookie=config.DOUYIN_COOKIE,
+    )
+    if cookie_pool_service.has_entries():
+        config.DOUYIN_COOKIE = cookie_pool_service.primary_cookie()
+
 # 初始化房间管理器
-room_manager = RoomManager(data_service, socketio)
+room_manager = RoomManager(data_service, socketio, cookie_pool=cookie_pool_service)
 
 # 初始化调度服务
 scheduler_service = SchedulerService(room_manager, data_service)
 
 # 初始化 Cookie 健康检测服务
-cookie_health_service = CookieHealthService(room_manager, data_service)
+cookie_health_service = CookieHealthService(room_manager, data_service, cookie_pool=cookie_pool_service)
 
 # 初始化终端状态面板
 status_display = StatusDisplay(room_manager) if config.STATUS_DISPLAY_ENABLED else None
@@ -304,7 +321,19 @@ def update_env_value(key: str, value: str):
 
 def _normalize_cookie(value):
     """统一浏览器复制的 Cookie 头和多行格式。"""
-    return re.sub(r'^cookie:\s*', '', ' '.join(value.splitlines()).strip(), flags=re.IGNORECASE)
+    return normalize_cookie(value)
+
+
+def _sync_primary_cookie_to_env(persist_env: bool = True):
+    """同步当前首选 Cookie 到 config.DOUYIN_COOKIE（及可选 .env），保持与单 Cookie 工具链兼容。"""
+    primary = cookie_pool_service.primary_cookie()
+    config.DOUYIN_COOKIE = primary
+    if persist_env and cookie_pool_service.store is not None:
+        try:
+            update_env_value('DOUYIN_COOKIE', primary)
+        except Exception:
+            logger.exception('同步首选 Cookie 到 .env 失败（已忽略，Cookie 池文件已保存）')
+    return primary
 
 
 # ==================== 路由定义 ====================
@@ -521,12 +550,29 @@ def _is_valid_proxy_host(host):
 @app.route('/api/douyin-cookie', methods=['GET'])
 def get_douyin_cookie_config():
     """获取 Cookie 配置状态与健康状态，不返回 Cookie 明文。"""
-    cookie = config.DOUYIN_COOKIE or ''
-    return jsonify({
+    cookie = (
+        cookie_pool_service.primary_cookie()
+        if cookie_pool_service.has_entries()
+        else (config.DOUYIN_COOKIE or '')
+    )
+    payload = {
         'configured': bool(cookie),
         'length': len(cookie),
-        'health': cookie_health_service.snapshot()
-    })
+        'health': cookie_health_service.snapshot(),
+    }
+    if cookie_pool_service.has_entries():
+        summary = cookie_pool_service.summary()
+        payload['pool'] = {
+            'strategy': summary['strategy'],
+            'auto_failover': summary['auto_failover'],
+            'total_count': summary['total_count'],
+            'enabled_count': summary['enabled_count'],
+            'healthy_count': summary['healthy_count'],
+            'suspect_count': summary['suspect_count'],
+            'dead_count': summary['dead_count'],
+            'cooling_count': summary['cooling_count'],
+        }
+    return jsonify(payload)
 
 
 @app.route('/api/douyin-cookie', methods=['POST'])
@@ -550,6 +596,11 @@ def update_douyin_cookie_config():
         persisted = False
         persist_error = 'Cookie 保存失败，仅在当前运行时生效'
         logger.exception('写入 .env 失败，Cookie 仅在当前运行时生效')
+    if cookie_pool_service.has_entries():
+        pool_ok, pool_err = cookie_pool_service.sync_legacy_cookie(cookie)
+        if not pool_ok and persisted:
+            persisted = False
+            persist_error = pool_err
     updated_rooms = room_manager.update_douyin_cookie(cookie, reconnect_active=reconnect_active)
     # 立即测活：粘贴完 Cookie 马上知道是否有效（清空时返回 unconfigured）
     health = cookie_health_service.run_probe(trigger='cookie_updated', skip_debounce=True)
@@ -573,6 +624,237 @@ def check_douyin_cookie():
     """手动触发一次 Cookie 测活，同步返回健康状态（跳过防抖）。"""
     snapshot = cookie_health_service.run_probe(trigger='manual', skip_debounce=True)
     return jsonify(snapshot)
+
+
+# ==================== 多 Cookie 池与轮询 API ====================
+
+@app.route('/api/cookie-pool', methods=['GET'])
+def get_cookie_pool():
+    """获取多 Cookie 池配置、策略选项与脱敏条目列表。"""
+    return jsonify({
+        **cookie_pool_service.summary(),
+        'health': cookie_health_service.snapshot(),
+    })
+
+
+@app.route('/api/cookie-pool/settings', methods=['PUT'])
+def update_cookie_pool_settings():
+    """更新 Cookie 池轮询策略与故障切换配置。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '配置必须为 JSON 对象'}), 400
+
+    kwargs = {}
+    if 'strategy' in data:
+        kwargs['strategy'] = data['strategy']
+    if 'auto_failover' in data:
+        kwargs['auto_failover'] = data['auto_failover']
+    if 'cooldown_seconds' in data:
+        kwargs['cooldown_seconds'] = data['cooldown_seconds']
+    if not kwargs:
+        return jsonify({'error': '请至少提供一项可更新配置'}), 400
+
+    try:
+        summary, persisted, persist_error = cookie_pool_service.update_settings(**kwargs)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    rebalance = bool(data.get('rebalance', False))
+    rotated_rooms = room_manager.rotate_cookie_for_rooms(reconnect_active=True) if rebalance else 0
+    return jsonify({
+        'success': True,
+        'persisted': persisted,
+        'persist_error': persist_error,
+        'rotated_rooms': rotated_rooms,
+        'pool': cookie_pool_service.summary() if rebalance else summary,
+        'health': cookie_health_service.snapshot(),
+    })
+
+
+@app.route('/api/cookie-pool/entries', methods=['POST'])
+def add_cookie_pool_entry():
+    """向 Cookie 池添加一个新 Cookie 条目（可选立即测活与重分配）。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求体必须为 JSON 对象'}), 400
+
+    probe_now = data.get('probe_now', True)
+    rebalance = data.get('rebalance', False)
+    if not isinstance(probe_now, bool) or not isinstance(rebalance, bool):
+        return jsonify({'error': 'probe_now 与 rebalance 必须为布尔值'}), 400
+
+    try:
+        entry, persisted, persist_error = cookie_pool_service.add_entry(
+            data.get('cookie', ''),
+            label=data.get('label', ''),
+            enabled=data.get('enabled', True),
+            weight=data.get('weight', 1),
+            user_agent=data.get('user_agent'),
+            proxy_url=data.get('proxy_url'),
+            note=data.get('note', ''),
+        )
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    _sync_primary_cookie_to_env()
+
+    probe_result = None
+    if probe_now and entry.enabled:
+        probe_result = cookie_health_service.probe_pool_entry(
+            entry.id, trigger='cookie_updated', skip_debounce=True
+        )
+    else:
+        cookie_health_service.sync_from_pool(trigger='pool_updated')
+
+    rotated_rooms = room_manager.rotate_cookie_for_rooms(reconnect_active=True) if rebalance else 0
+    updated_entry = cookie_pool_service.get_entry(entry.id)
+    bound_rooms = cookie_pool_service.get_rooms_for_cookie(entry.id)
+    return jsonify({
+        'success': True,
+        'entry': (updated_entry or entry).to_public_dict(bound_rooms=bound_rooms),
+        'probe': probe_result,
+        'rotated_rooms': rotated_rooms,
+        'persisted': persisted,
+        'persist_error': persist_error,
+        'pool': cookie_pool_service.summary(),
+        'health': cookie_health_service.snapshot(),
+    }), 201
+
+
+@app.route('/api/cookie-pool/entries/<cookie_id>', methods=['PUT'])
+def update_cookie_pool_entry(cookie_id):
+    """更新 Cookie 条目元数据、启停状态或替换 Cookie 值。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求体必须为 JSON 对象'}), 400
+
+    update_kwargs = {}
+    for field_name in ('label', 'cookie', 'enabled', 'weight', 'user_agent', 'proxy_url', 'note'):
+        if field_name in data:
+            update_kwargs[field_name] = data[field_name]
+    if 'clear_cooldown' in data:
+        if not isinstance(data['clear_cooldown'], bool):
+            return jsonify({'error': 'clear_cooldown 必须为布尔值'}), 400
+        update_kwargs['clear_cooldown'] = data['clear_cooldown']
+
+    if not update_kwargs:
+        return jsonify({'error': '请至少提供一项可更新字段'}), 400
+
+    try:
+        entry, persisted, persist_error, cookie_changed = cookie_pool_service.update_entry(
+            cookie_id, **update_kwargs
+        )
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    if entry is None:
+        return jsonify({'error': 'Cookie 条目不存在'}), 404
+
+    rotated_rooms = 0
+    if not entry.enabled and cookie_pool_service.auto_failover:
+        rotated_rooms = room_manager.rotate_cookie_for_rooms(
+            dead_cookie_id=entry.id, reconnect_active=True
+        )
+
+    _sync_primary_cookie_to_env()
+
+    probe_result = None
+    probe_now = bool(data.get('probe_now', cookie_changed))
+    if probe_now and entry.enabled:
+        probe_result = cookie_health_service.probe_pool_entry(
+            entry.id, trigger='cookie_updated', skip_debounce=True
+        )
+    else:
+        cookie_health_service.sync_from_pool(trigger='pool_updated')
+
+    refreshed = cookie_pool_service.get_entry(entry.id) or entry
+    return jsonify({
+        'success': True,
+        'entry': refreshed.to_public_dict(bound_rooms=cookie_pool_service.get_rooms_for_cookie(entry.id)),
+        'probe': probe_result,
+        'rotated_rooms': rotated_rooms,
+        'persisted': persisted,
+        'persist_error': persist_error,
+        'pool': cookie_pool_service.summary(),
+        'health': cookie_health_service.snapshot(),
+    })
+
+
+@app.route('/api/cookie-pool/entries/<cookie_id>', methods=['DELETE'])
+def delete_cookie_pool_entry(cookie_id):
+    """删除 Cookie 池中的指定条目，并将原绑定房间按策略切换到其它可用 Cookie。"""
+    entry, affected_rooms, persisted, persist_error = cookie_pool_service.delete_entry(cookie_id)
+    if entry is None:
+        return jsonify({'error': 'Cookie 条目不存在'}), 404
+
+    rotated_rooms = 0
+    if affected_rooms and cookie_pool_service.auto_failover:
+        for live_id in affected_rooms:
+            room = room_manager.get_room(live_id)
+            if room is not None and room.cookie_id == cookie_id:
+                rotated_rooms += room_manager.rotate_cookie_for_rooms(
+                    dead_cookie_id=cookie_id, reconnect_active=True
+                )
+                break
+
+    _sync_primary_cookie_to_env()
+    health = cookie_health_service.sync_from_pool(trigger='pool_updated')
+    return jsonify({
+        'success': True,
+        'deleted_id': cookie_id,
+        'affected_rooms': affected_rooms,
+        'rotated_rooms': rotated_rooms,
+        'persisted': persisted,
+        'persist_error': persist_error,
+        'pool': cookie_pool_service.summary(),
+        'health': health,
+    })
+
+
+@app.route('/api/cookie-pool/entries/<cookie_id>/check', methods=['POST'])
+def check_cookie_pool_entry(cookie_id):
+    """手动测活 Cookie 池中的单个条目。"""
+    result = cookie_health_service.probe_pool_entry(cookie_id, trigger='manual', skip_debounce=True)
+    if result is None:
+        return jsonify({'error': 'Cookie 条目不存在'}), 404
+    return jsonify({
+        'success': True,
+        **result,
+        'pool': cookie_pool_service.summary(),
+    })
+
+
+@app.route('/api/cookie-pool/check', methods=['POST'])
+def check_cookie_pool_all():
+    """手动测活 Cookie 池中所有已启用条目。"""
+    health = cookie_health_service.run_probe(trigger='manual', skip_debounce=True)
+    return jsonify({
+        'success': True,
+        'health': health,
+        'pool': cookie_pool_service.summary(),
+    })
+
+
+@app.route('/api/cookie-pool/rotate', methods=['POST'])
+def rotate_cookie_pool_rooms():
+    """手动按当前轮询策略重新分配活跃直播间的 Cookie。"""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({'error': '请求体必须为 JSON 对象'}), 400
+    reconnect_active = data.get('reconnect_active', True)
+    if not isinstance(reconnect_active, bool):
+        return jsonify({'error': 'reconnect_active 必须为布尔值'}), 400
+    if not cookie_pool_service.has_enabled_entries():
+        return jsonify({'error': 'Cookie 池暂无可用条目'}), 400
+
+    rotated_rooms = room_manager.rotate_cookie_for_rooms(reconnect_active=reconnect_active)
+    return jsonify({
+        'success': True,
+        'rotated_rooms': rotated_rooms,
+        'reconnect_active': reconnect_active,
+        'pool': cookie_pool_service.summary(),
+        'health': cookie_health_service.snapshot(),
+    })
 
 
 # ==================== Socket.IO事件 ====================

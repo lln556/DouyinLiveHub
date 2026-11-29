@@ -438,68 +438,272 @@
             </div>
         </dialog>
 
-        <!-- Cookie 设置模态框 -->
+        <!-- Cookie 池与轮询设置模态框 -->
         <dialog
             ref="cookieModal"
-            class="hub-modal modal-overlay hub-modal-lg"
-            :closedby="cookieSaving ? 'none' : 'any'"
+            class="hub-modal modal-overlay hub-modal-xl"
+            :closedby="(cookieSaving || cookiePoolSaving) ? 'none' : 'any'"
             aria-labelledby="cookie-modal-title"
             @cancel="onDialogCancel($event, 'cookie')"
             @close="onDialogClose('cookie')">
             <div v-if="showCookieModal" class="modal-content">
                 <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-                    <h3 id="cookie-modal-title" class="text-lg font-bold text-gray-900">抖音 Cookie 设置</h3>
-                    <button type="button" @click="closeCookieModal" :disabled="cookieSaving" aria-label="关闭 Cookie 设置弹窗" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+                    <h3 id="cookie-modal-title" class="text-lg font-bold text-gray-900">抖音 Cookie 池与轮询设置</h3>
+                    <button type="button" @click="closeCookieModal" :disabled="cookieSaving || cookiePoolSaving" aria-label="关闭 Cookie 设置弹窗" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
                 </div>
-                <div class="px-6 py-4 space-y-4">
-                    <div class="text-sm bg-yellow-50 border border-yellow-200 text-yellow-900 p-3 rounded-lg space-y-1">
-                        <div>
-                            当前状态：<span class="font-semibold" v-text="douyinCookie.configured ? '已配置' : '未配置'"></span>
-                            <span v-if="douyinCookie.length" v-text="'（长度 ' + douyinCookie.length + '）'"></span>
+                <div class="px-6 py-4 cookie-pool-section">
+                    <!-- 顶部池状态概览 -->
+                    <div class="cookie-pool-summary">
+                        <div class="cookie-pool-summary-meta">
+                            <div>
+                                总体状态：<strong v-text="cookieHealthText"></strong>
+                                <span v-if="cookiePool.total_count > 0" class="hub-num"
+                                      v-text="'（健康 ' + cookiePool.healthy_count + ' / 启用 ' + cookiePool.enabled_count + ' / 共 ' + cookiePool.total_count + '）'"></span>
+                                <span v-else-if="douyinCookie.length" class="hub-num"
+                                      v-text="'（单 Cookie，长度 ' + douyinCookie.length + '）'"></span>
+                            </div>
+                            <div class="text-xs text-gray-500">
+                                <span v-if="cookieHealth.last_check_time" v-text="'最后检测 ' + cookieHealth.last_check_time"></span>
+                                <span v-else>尚未执行测活</span>
+                                <span v-if="cookieHealth.last_error" class="text-red-600 ml-2" v-text="cookieHealth.last_error"></span>
+                            </div>
                         </div>
-                        <div class="flex items-center flex-wrap gap-1.5">
-                            <span>健康状态：</span>
-                            <span class="font-semibold" v-text="cookieHealthText"></span>
-                            <span v-if="cookieHealth.last_check_time" class="text-yellow-700 text-xs"
-                                  v-text="'（最后检测 ' + cookieHealth.last_check_time + '）'"></span>
-                            <span v-if="cookieHealth.last_error" class="text-red-600 text-xs" v-text="cookieHealth.last_error"></span>
-                            <button type="button" @click="checkCookieHealth" :disabled="cookieChecking || !douyinCookie.configured"
-                                    class="ml-auto px-2.5 py-1 text-xs font-semibold bg-white border border-yellow-300 rounded-md hover:bg-yellow-100 disabled:opacity-50">
-                                <span v-text="cookieChecking ? '检测中...' : '立即测活'"></span>
+                        <div class="cookie-pool-summary-actions">
+                            <button type="button" @click="checkAllPoolCookies"
+                                    :disabled="cookieChecking || (!douyinCookie.configured && cookiePool.enabled_count === 0)"
+                                    class="hub-btn hub-btn-secondary">
+                                <span v-text="cookieChecking ? '测活中...' : (cookiePool.total_count > 1 ? '全部测活' : '立即测活')"></span>
+                            </button>
+                            <button type="button" @click="rotatePoolRooms"
+                                    :disabled="cookieRotating || cookiePool.enabled_count === 0"
+                                    class="hub-btn hub-btn-secondary">
+                                <span v-text="cookieRotating ? '轮换中...' : '立即轮换房间'"></span>
                             </button>
                         </div>
                     </div>
-                    <div>
-                        <label for="cookie_textarea" class="block text-sm font-medium text-gray-700 mb-1">完整 Cookie</label>
-                        <textarea
-                            id="cookie_textarea"
-                            v-model="cookieForm.cookie"
-                            rows="6"
-                            autofocus
-                            placeholder="从浏览器开发者工具 Network 请求头中复制完整 Cookie 值"
-                            class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"></textarea>
-                    </div>
-                    <label class="flex items-center text-sm text-gray-700 cursor-pointer">
-                        <input
-                            v-model="cookieForm.reconnect_active"
-                            type="checkbox"
-                            class="mr-2 w-4 h-4 text-blue-600 rounded focus:ring-blue-500">
-                        保存后断开运行中的 WebSocket 并用新 Cookie 自动重连
-                    </label>
-                    <div class="text-xs text-gray-500 bg-gray-50 border border-gray-100 p-3 rounded-lg">
-                        Cookie 属于登录凭证，页面不会回显完整明文。更新后会原子写入 .env，容器重启后依然生效。
-                    </div>
+
+                    <!-- 轮询策略配置表单 -->
+                    <form class="cookie-pool-card" aria-labelledby="cookie-strategy-form-title" @submit.prevent="saveCookiePoolSettings">
+                        <h4 id="cookie-strategy-form-title" class="hub-sr-only">Cookie 轮询策略配置</h4>
+                        <fieldset class="cookie-strategy-fieldset">
+                            <legend class="cookie-strategy-legend">轮询策略</legend>
+                            <div class="cookie-strategy-grid">
+                                <div v-for="item in cookiePoolStrategies" :key="item.id" class="cookie-strategy-option">
+                                    <input
+                                        type="radio"
+                                        name="cookie_pool_strategy"
+                                        :id="'pool-strategy-' + item.id"
+                                        :value="item.id"
+                                        v-model="cookiePoolSettings.strategy">
+                                    <label :for="'pool-strategy-' + item.id" class="cookie-strategy-label">
+                                        <span class="cookie-strategy-name" v-text="item.label"></span>
+                                        <span class="cookie-strategy-desc" v-text="item.description"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </fieldset>
+                        <div class="cookie-settings-row">
+                            <div class="cookie-settings-controls">
+                                <span class="cookie-inline-check">
+                                    <input
+                                        id="pool-auto-failover"
+                                        name="auto_failover"
+                                        type="checkbox"
+                                        v-model="cookiePoolSettings.auto_failover">
+                                    <label for="pool-auto-failover" class="cursor-pointer">失活自动切换备用 Cookie</label>
+                                </span>
+                                <span class="cookie-cooldown-field">
+                                    <label for="pool-cooldown-seconds">冷却(秒)</label>
+                                    <input
+                                        id="pool-cooldown-seconds"
+                                        name="cooldown_seconds"
+                                        type="text"
+                                        inputmode="numeric"
+                                        pattern="[0-9]*"
+                                        v-model.trim="cookiePoolSettings.cooldown_seconds"
+                                        class="cookie-cooldown-input">
+                                </span>
+                            </div>
+                            <button type="submit" :disabled="cookiePoolSaving" class="hub-btn hub-btn-secondary">
+                                <span v-text="cookiePoolSaving ? '保存中...' : '保存策略'"></span>
+                            </button>
+                        </div>
+                    </form>
+
+                    <!-- Cookie 池条目列表 -->
+                    <section class="cookie-pool-card" aria-labelledby="cookie-pool-list-heading">
+                        <div class="flex items-center justify-between mb-2">
+                            <h4 id="cookie-pool-list-heading" class="cookie-pool-heading" style="margin-bottom: 0;">
+                                已配置的 Cookie 池
+                                <span class="text-xs font-medium text-gray-500 hub-num" v-text="'(' + cookiePool.entries.length + ')'"></span>
+                            </h4>
+                            <span class="text-xs text-gray-500">凭证仅展示脱敏摘要，不回显完整明文</span>
+                        </div>
+                        <div v-if="cookiePool.entries.length === 0" class="text-sm text-gray-500 py-4 text-center">
+                            当前 Cookie 池为空，请在下方添加至少一个已登录抖音账号的 Cookie。
+                        </div>
+                        <div v-else class="cookie-entry-list">
+                            <article
+                                v-for="entry in cookiePool.entries"
+                                :key="entry.id"
+                                :class="['cookie-entry-item', !entry.enabled ? 'is-disabled' : '']">
+                                <div class="cookie-entry-top">
+                                    <div class="cookie-entry-title-group">
+                                        <span class="cookie-entry-title" v-text="entry.label"></span>
+                                        <span :class="['hub-badge', getPoolEntryBadgeClass(entry)]">
+                                            <span class="hub-badge-dot" aria-hidden="true"></span>
+                                            <span v-text="getPoolEntryStatusText(entry)"></span>
+                                        </span>
+                                        <span v-if="entry.account_id" class="text-xs text-gray-500 font-mono"
+                                              v-text="'账号 ' + entry.account_id"></span>
+                                    </div>
+                                    <div class="cookie-entry-actions">
+                                        <button type="button"
+                                                @click="checkPoolEntry(entry)"
+                                                :disabled="isCookieEntryBusy(entry.id)"
+                                                class="hub-row-ghost">测活</button>
+                                        <button type="button"
+                                                @click="togglePoolEntry(entry)"
+                                                :disabled="isCookieEntryBusy(entry.id)"
+                                                class="hub-row-ghost"
+                                                v-text="entry.enabled ? '停用' : '启用'"></button>
+                                        <button type="button"
+                                                @click="deletePoolEntry(entry)"
+                                                :disabled="isCookieEntryBusy(entry.id)"
+                                                class="hub-row-ghost is-danger">删除</button>
+                                    </div>
+                                </div>
+                                <div class="cookie-entry-meta">
+                                    <span class="font-mono" v-text="entry.masked_preview || '已脱敏'"></span>
+                                    <span class="hub-num" v-text="'长度 ' + entry.length"></span>
+                                    <span class="hub-num" v-text="'调用 ' + entry.use_count + ' 次'"></span>
+                                    <span v-if="entry.proxy_url" class="font-mono" v-text="'独立代理 ' + entry.proxy_url"></span>
+                                    <span v-if="entry.last_check_time" v-text="'检测 ' + entry.last_check_time"></span>
+                                </div>
+                                <div v-if="entry.bound_rooms && entry.bound_rooms.length > 0" class="cookie-room-chips">
+                                    <span class="text-gray-500">挂载房间：</span>
+                                    <span v-for="roomId in entry.bound_rooms" :key="roomId" class="cookie-room-chip" v-text="roomId"></span>
+                                </div>
+                                <div v-if="entry.note" class="text-xs text-gray-500" v-text="'备注：' + entry.note"></div>
+                                <div v-if="entry.last_error" class="cookie-entry-error" v-text="entry.last_error"></div>
+                            </article>
+                        </div>
+                    </section>
+
+                    <!-- 添加 Cookie 表单 -->
+                    <form class="cookie-pool-card" aria-labelledby="cookie-add-form-title" novalidate @submit.prevent="addPoolCookie">
+                        <h4 id="cookie-add-form-title" class="cookie-pool-heading">添加新 Cookie 到轮询池</h4>
+                        <div class="cookie-form-group">
+                            <label for="pool-cookie-label" class="cookie-form-label">名称（可选）</label>
+                            <input
+                                id="pool-cookie-label"
+                                name="label"
+                                type="text"
+                                maxlength="64"
+                                v-model.trim="cookieForm.label"
+                                placeholder="例如：小号 1（留空自动编号）"
+                                class="cookie-form-input">
+                        </div>
+                        <div class="cookie-form-group">
+                            <label for="cookie_textarea" class="cookie-form-label">完整 Cookie <span aria-hidden="true">*</span></label>
+                            <textarea
+                                id="cookie_textarea"
+                                ref="cookieTextarea"
+                                name="cookie"
+                                v-model="cookieForm.cookie"
+                                @input="cookieFormError = ''"
+                                rows="4"
+                                required
+                                autocorrect="off"
+                                autocapitalize="none"
+                                spellcheck="false"
+                                :aria-invalid="cookieFormError ? 'true' : 'false'"
+                                aria-describedby="cookie-input-hint cookie-input-error"
+                                placeholder="从浏览器开发者工具 Network 请求头中复制完整 Cookie 值"
+                                class="cookie-form-textarea"></textarea>
+                            <span id="cookie-input-hint" class="cookie-form-hint">
+                                建议每个账号单独使用一份 Cookie，不要与其他设备/工具共用同一登录态，避免跨端风控吊销。
+                            </span>
+                            <span id="cookie-input-error" role="status" aria-live="polite" v-show="cookieFormError"
+                                  class="cookie-form-error" v-text="cookieFormError"></span>
+                        </div>
+
+                        <details class="hub-disclosure">
+                            <summary>高级选项（可选：独立 User-Agent、独立代理、备注）</summary>
+                            <div class="hub-disclosure-body">
+                                <div class="cookie-form-group" style="margin-block-end: 0;">
+                                    <label for="pool-cookie-ua" class="cookie-form-label">独立 User-Agent（留空使用全局默认）</label>
+                                    <input
+                                        id="pool-cookie-ua"
+                                        name="user_agent"
+                                        type="text"
+                                        maxlength="512"
+                                        autocorrect="off"
+                                        autocapitalize="none"
+                                        spellcheck="false"
+                                        v-model.trim="cookieForm.user_agent"
+                                        placeholder="复制该 Cookie 时所用的完整浏览器 User-Agent"
+                                        class="cookie-form-input">
+                                </div>
+                                <div class="cookie-form-group" style="margin-block-end: 0;">
+                                    <label for="pool-cookie-proxy" class="cookie-form-label">独立代理地址（留空使用全局代理）</label>
+                                    <input
+                                        id="pool-cookie-proxy"
+                                        name="proxy_url"
+                                        type="text"
+                                        autocorrect="off"
+                                        autocapitalize="none"
+                                        spellcheck="false"
+                                        v-model.trim="cookieForm.proxy_url"
+                                        placeholder="例如：http://host.docker.internal:7890 或 socks5://127.0.0.1:7890"
+                                        class="cookie-form-input">
+                                </div>
+                                <div class="cookie-form-group" style="margin-block-end: 0;">
+                                    <label for="pool-cookie-note" class="cookie-form-label">备注</label>
+                                    <input
+                                        id="pool-cookie-note"
+                                        name="note"
+                                        type="text"
+                                        maxlength="200"
+                                        v-model.trim="cookieForm.note"
+                                        placeholder="记录账号来源或用途"
+                                        class="cookie-form-input">
+                                </div>
+                            </div>
+                        </details>
+
+                        <div class="cookie-form-footer">
+                            <div class="cookie-settings-controls">
+                                <span class="cookie-inline-check">
+                                    <input
+                                        id="pool-probe-now"
+                                        name="probe_now"
+                                        type="checkbox"
+                                        v-model="cookieForm.probe_now">
+                                    <label for="pool-probe-now" class="cursor-pointer">添加后立即测活</label>
+                                </span>
+                                <span class="cookie-inline-check">
+                                    <input
+                                        id="pool-rebalance-now"
+                                        name="rebalance"
+                                        type="checkbox"
+                                        v-model="cookieForm.rebalance">
+                                    <label for="pool-rebalance-now" class="cursor-pointer">添加后重新分配活跃房间</label>
+                                </span>
+                            </div>
+                            <button type="submit" :disabled="cookieSaving" class="hub-btn hub-btn-primary">
+                                <span v-text="cookieSaving ? '添加中...' : '+ 添加到 Cookie 池'"></span>
+                            </button>
+                        </div>
+                    </form>
                 </div>
-                <div class="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-between items-center">
-                    <button type="button" @click="clearCookieConfig" :disabled="cookieSaving" class="hub-btn bg-red-50 text-red-600 border-red-200 hover:bg-red-100">
-                        清空 Cookie
+                <div class="px-6 py-3.5 border-t border-gray-100 bg-gray-50 flex justify-between items-center">
+                    <button type="button" @click="clearCookieConfig"
+                            :disabled="cookieSaving || cookiePoolSaving || (!douyinCookie.configured && cookiePool.total_count === 0)"
+                            class="hub-btn bg-red-50 text-red-600 border-red-200 hover:bg-red-100">
+                        清空全部 Cookie
                     </button>
-                    <div class="flex gap-2">
-                        <button type="button" @click="closeCookieModal" :disabled="cookieSaving" class="hub-btn hub-btn-secondary">取消</button>
-                        <button type="button" @click="updateCookieConfig" :disabled="cookieSaving" class="hub-btn hub-btn-primary">
-                            <span v-text="cookieSaving ? '保存中...' : '保存并应用'"></span>
-                        </button>
-                    </div>
+                    <button type="button" @click="closeCookieModal" :disabled="cookieSaving || cookiePoolSaving" class="hub-btn hub-btn-secondary">关闭</button>
                 </div>
             </div>
         </dialog>

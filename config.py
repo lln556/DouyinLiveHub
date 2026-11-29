@@ -208,6 +208,12 @@ COOKIE_HEALTH_CHECK_INTERVAL = int(os.getenv('COOKIE_HEALTH_CHECK_INTERVAL', '18
 COOKIE_HEALTH_GIFT_SILENCE = int(os.getenv('COOKIE_HEALTH_GIFT_SILENCE', '1800'))  # 被动信号: 无礼物多久算可疑(秒)
 COOKIE_HEALTH_CHAT_ACTIVE = int(os.getenv('COOKIE_HEALTH_CHAT_ACTIVE', '600'))  # 被动信号: 多久内有弹幕算活跃(秒)
 
+# 多 Cookie 池与轮询配置
+COOKIE_POOL_FILE = os.getenv('COOKIE_POOL_FILE', str(BASE_DIR / 'data' / 'cookie_pool.json'))
+COOKIE_POOL_STRATEGY = os.getenv('COOKIE_POOL_STRATEGY', 'round_robin')  # round_robin / least_loaded / failover
+COOKIE_POOL_AUTO_FAILOVER = _get_bool_env('COOKIE_POOL_AUTO_FAILOVER', True)
+COOKIE_POOL_COOLDOWN_SECONDS = int(os.getenv('COOKIE_POOL_COOLDOWN_SECONDS', '300'))
+
 # WebSocket配置
 WS_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
 WS_HOST = "https://www.douyin.com/"
