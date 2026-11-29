@@ -338,7 +338,9 @@ class WebDouyinLiveFetcher:
                 del self.monitored_room.combo_gifts[key]
 
     def _handle_binding_gift_message(self, binding_msg, raw_payload=b'', source_method='WebcastBindingGiftMessage'):
-        """绑定消息沿用礼物记账入口，缺失的内部消息 ID 从外层补齐。"""
+        """绑定礼物消息仅为连击/批量特效伴生通知（如66/520个小心心特效），与真实 WebcastGiftMessage 共享 trace_id。
+        仅保留脱敏诊断采样，不参与记账和主 trace_id 去重，避免单价与数量平方错算并拦截真实礼物消息。
+        """
         inner = getattr(binding_msg, 'msg', None)
         if inner is None or not (getattr(getattr(inner, 'gift', None), 'name', '')
                                  or getattr(inner, 'gift_id', 0)):
@@ -347,7 +349,35 @@ class WebDouyinLiveFetcher:
         if (not getattr(getattr(inner, 'common', None), 'msg_id', 0)
                 and getattr(outer_common, 'msg_id', 0)):
             inner.common = outer_common
-        self._handle_gift_message(inner, raw_payload=raw_payload, source_method=source_method)
+        trace_id = getattr(inner, 'trace_id', None) or None
+        msg_id = getattr(getattr(inner, 'common', None), 'msg_id', None)
+        binding_key = (
+            f"binding:trace:{trace_id}" if trace_id else (
+                f"binding:msg:{self.live_id}:{self.current_session_id}:{msg_id}" if msg_id else None
+            )
+        )
+        with self.monitored_room.data_lock:
+            is_remembered = bool(binding_key and binding_key in self.monitored_room.trace_dedupe_set)
+            if binding_key and not is_remembered:
+                self.monitored_room.remember_trace(binding_key)
+        if not is_remembered:
+            try:
+                series_items = [s for s in (getattr(inner, 'series_gift_data', None) or [])
+                                if getattr(getattr(s, 'gift_struct', None), 'name', '')]
+                extra_json_blobs = (getattr(inner, 'diy_item_info', ''),
+                                    getattr(inner, 'interact_gift_info', ''),
+                                    getattr(inner, 'gift_play_param', ''))
+                gift_price, price_source = self._resolve_gift_unit_price_with_source(
+                    getattr(inner, 'gift', None),
+                    tray_info=getattr(inner, 'tray_info', None),
+                    extra_json_blobs=extra_json_blobs,
+                ) if not series_items else (0.0, 'series_children')
+                gift_packet_sampler.sample_gift_message(
+                    method=source_method, raw_payload=raw_payload, gift_msg=inner,
+                    resolved_price=gift_price, price_source=price_source,
+                )
+            except Exception:
+                self.log.debug('绑定礼物诊断采样失败，已忽略')
 
     @staticmethod
     def _resolve_gift_unit_price(gift_struct, tray_info=None, extra_json_blobs=()) -> float:

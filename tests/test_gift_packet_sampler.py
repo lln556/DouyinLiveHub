@@ -492,7 +492,8 @@ def test_websocket_passes_original_payload_and_skips_remembered_replay(accountin
     if method == 'WebcastGiftMessage':
         assert output[0]['wire_fields']['48'] == 28888
     with service.get_session() as db:
-        assert db.query(StoredGift).count() == 1
+        expected_rows = 0 if method == 'WebcastBindingGiftMessage' else 1
+        assert db.query(StoredGift).count() == expected_rows
 
 
 @pytest.mark.parametrize('failure_location', ['writer', 'public_method'])

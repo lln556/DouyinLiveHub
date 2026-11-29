@@ -503,32 +503,83 @@ def test_series_partial_save_can_retry_missing_child(context, failed_index):
 
 
 @pytest.mark.parametrize('inner_msg_id', [0, 100])
-def test_binding_gift_ws_dispatch_preserves_message_id_and_dedupes(context, inner_msg_id):
+def test_binding_gift_ws_dispatch_does_not_account_or_block_paired_gift(context, inner_msg_id):
     from protobuf import douyin as protocol
 
     assert hasattr(protocol, 'BindingGiftMessage')
     svc, session, room, socket, fetcher = context
+    sender = protocol.User(id=123, id_str='stable-id', nick_name='viewer')
+    # 模拟连击到 63 个小心心后，第 66 个同时推送 BindingGiftMessage(918) 与同 trace_id 的 GiftMessage(463)。
+    prior = protocol.GiftMessage(
+        common=protocol.Common(msg_id=99), user=sender,
+        gift_id=463, gift=protocol.GiftStruct(id=463, name='小心心', diamond_count=1),
+        group_id=1001, group_count=1, combo_count=63, repeat_count=63, trace_id='trace-63',
+    )
     binding = protocol.BindingGiftMessage(
         common=protocol.Common(msg_id=101),
-        msg=protocol.GiftMessage(common=protocol.Common(msg_id=inner_msg_id),
-                                 user=protocol.User(id=123, id_str='stable-id', nick_name='viewer'),
-                                 gift_id=8, gift=protocol.GiftStruct(name='至尊超跑', diamond_count=1200),
-                                 group_count=2),
+        msg=protocol.GiftMessage(
+            common=protocol.Common(msg_id=inner_msg_id), user=sender,
+            gift_id=918, gift=protocol.GiftStruct(id=918, name='66个小心心', describe='触发赠送了66个小心心特效', diamond_count=66),
+            group_id=1001, group_count=1, combo_count=66, repeat_count=66, trace_id='trace-66',
+        ),
     )
-    response = protocol.Response(messages_list=[protocol.Message(
-        method='WebcastBindingGiftMessage', payload=bytes(binding))])
+    paired_real = protocol.GiftMessage(
+        common=protocol.Common(msg_id=102), user=sender,
+        gift_id=463, gift=protocol.GiftStruct(id=463, name='小心心', diamond_count=1),
+        group_id=1001, group_count=1, combo_count=66, repeat_count=66, trace_id='trace-66',
+    )
+    response = protocol.Response(messages_list=[
+        protocol.Message(method='WebcastGiftMessage', payload=bytes(prior)),
+        protocol.Message(method='WebcastBindingGiftMessage', payload=bytes(binding)),
+        protocol.Message(method='WebcastGiftMessage', payload=bytes(paired_real)),
+    ])
     packet = bytes(protocol.PushFrame(payload=bytes(response)))
     fetcher._wsOnMessage(MagicMock(), packet)
+    # 重连重放同样保持幂等
     second = reconnect(context)
     second._wsOnMessage(MagicMock(), packet)
-    room.trace_dedupe_set.clear()
-    room.trace_dedupe.clear()
-    second._wsOnMessage(MagicMock(), packet)
-    assert saved_session(svc, session.id).total_income == 24000
-    assert svc.get_user_contribution('room', 'stable-id').total_score == 24000
+    assert saved_session(svc, session.id).total_income == 66
+    assert saved_session(svc, session.id).total_gift_count == 66
+    assert svc.get_user_contribution('room', 'stable-id').total_score == 66
+    assert len(messages(socket)) == 2
+    with svc.get_session() as db:
+        rows = db.query(StoredGift).order_by(StoredGift.id).all()
+        assert [(r.gift_id, r.gift_count, r.gift_price, r.total_value) for r in rows] == [
+            ('463', 63, 1.0, 63.0),
+            ('463', 3, 1.0, 3.0),
+        ]
+
+
+def test_binding_gift_oneshot_pack_does_not_block_real_gift_with_same_trace(context):
+    from protobuf import douyin as protocol
+
+    svc, session, _, socket, fetcher = context
+    sender = protocol.User(id=123, id_str='stable-id', nick_name='viewer')
+    binding = protocol.BindingGiftMessage(
+        common=protocol.Common(msg_id=201),
+        msg=protocol.GiftMessage(
+            common=protocol.Common(msg_id=201), user=sender,
+            gift_id=915, gift=protocol.GiftStruct(id=915, name='520个小心心', describe='触发赠送了520个小心心特效', diamond_count=520),
+            group_id=1002, group_count=520, combo_count=1, repeat_count=520, trace_id='trace-520-pack',
+        ),
+    )
+    paired_real = protocol.GiftMessage(
+        common=protocol.Common(msg_id=202), user=sender,
+        gift_id=463, gift=protocol.GiftStruct(id=463, name='小心心', diamond_count=1),
+        group_id=1002, group_count=520, combo_count=1, repeat_count=520, trace_id='trace-520-pack',
+    )
+    response = protocol.Response(messages_list=[
+        protocol.Message(method='WebcastBindingGiftMessage', payload=bytes(binding)),
+        protocol.Message(method='WebcastGiftMessage', payload=bytes(paired_real)),
+    ])
+    fetcher._wsOnMessage(MagicMock(), bytes(protocol.PushFrame(payload=bytes(response))))
+    assert saved_session(svc, session.id).total_income == 520
+    assert saved_session(svc, session.id).total_gift_count == 520
+    assert svc.get_user_contribution('room', 'stable-id').total_score == 520
     assert len(messages(socket)) == 1
     with svc.get_session() as db:
-        assert db.query(StoredGift).one().trace_id == f'msg:room:{session.id}:{inner_msg_id or 101}'
+        row = db.query(StoredGift).one()
+        assert (row.gift_id, row.gift_count, row.gift_price, row.total_value) == ('463', 520, 1.0, 520.0)
 
 
 def test_empty_binding_gift_does_not_account(context):
