@@ -173,7 +173,15 @@ const app = new Vue({
                     }
                     return startText ? `${startText} 场次` : '仅看该场记录';
                 }
+                const allBucket = this.userMessagesData?.scope_summary?.all;
+                if (allBucket?.has_pruned_history && allBucket?.retained_messages > 0) {
+                    return '按场次分组显示 · 早期明细已清理，上方为历史累计';
+                }
                 return '按场次分组显示';
+            }
+            const allBucket = this.userMessagesData?.scope_summary?.all;
+            if (allBucket?.has_pruned_history && allBucket?.retained_messages > 0) {
+                return '早期明细已清理，上方为历史累计';
             }
             return '全部记录';
         },

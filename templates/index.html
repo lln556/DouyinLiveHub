@@ -67,6 +67,14 @@
                         <span class="status-dot" aria-hidden="true"></span>
                         <span>Cookie <strong v-text="cookieHealthText"></strong></span>
                     </button>
+                    <button
+                        type="button"
+                        @click="openRetentionModal"
+                        :class="['status-pill', retentionPillClass]"
+                        title="点击设置弹幕与礼物明细保留天数">
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span>明细保留 <strong v-text="retentionStatusText"></strong></span>
+                    </button>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
@@ -78,6 +86,9 @@
                     </button>
                     <button type="button" @click="openCookieModal" class="hub-btn hub-btn-secondary">
                         Cookie设置
+                    </button>
+                    <button type="button" @click="openRetentionModal" class="hub-btn hub-btn-secondary">
+                        数据保留
                     </button>
                 </div>
             </section>
@@ -433,6 +444,64 @@
                     <button type="button" @click="closeProxyModal" :disabled="savingProxy" class="hub-btn hub-btn-secondary">取消</button>
                     <button type="button" @click="updateProxyConfig" :disabled="savingProxy" class="hub-btn hub-btn-primary">
                         <span v-text="savingProxy ? '保存中...' : '保存配置'"></span>
+                    </button>
+                </div>
+            </div>
+        </dialog>
+
+        <!-- 数据保留设置模态框 -->
+        <dialog
+            ref="retentionModal"
+            class="hub-modal modal-overlay hub-modal-md"
+            :closedby="savingRetention ? 'none' : 'any'"
+            aria-labelledby="retention-modal-title"
+            @cancel="onDialogCancel($event, 'retention')"
+            @close="onDialogClose('retention')">
+            <div v-if="showRetentionModal" class="modal-content">
+                <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <h3 id="retention-modal-title" class="text-lg font-bold text-gray-900">数据保留设置</h3>
+                    <button type="button" @click="closeRetentionModal" :disabled="savingRetention" aria-label="关闭数据保留设置弹窗" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+                </div>
+                <div class="px-6 py-4 space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">快捷选择</label>
+                        <div class="flex flex-wrap gap-2">
+                            <button
+                                v-for="preset in retentionPresets"
+                                :key="preset.days"
+                                type="button"
+                                @click="retentionForm.days = preset.days"
+                                :class="['hub-btn', Number(retentionForm.days) === preset.days ? 'hub-btn-primary' : 'hub-btn-secondary']"
+                                v-text="preset.label">
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <label for="retention_days_input" class="block text-sm font-medium text-gray-700 mb-1">
+                            明细保留天数（0 表示永久保留）
+                        </label>
+                        <input
+                            id="retention_days_input"
+                            v-model.number="retentionForm.days"
+                            type="number"
+                            min="0"
+                            max="3650"
+                            autofocus
+                            placeholder="0"
+                            class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:border-blue-500">
+                    </div>
+                    <div class="text-xs text-gray-600 bg-gray-50 border border-gray-200 p-2.5 rounded-lg space-y-1">
+                        <p>仅控制<strong>逐条弹幕明细、逐条礼物明细、房间状态快照</strong>的自动清理周期。</p>
+                        <p><strong>用户历史累计</strong>（总钻石/总弹幕/总礼物/总点赞）与<strong>直播场次汇总</strong>始终永久保留。</p>
+                    </div>
+                    <div v-if="Number(retentionForm.days) > 0" class="text-xs text-yellow-800 bg-yellow-50 border border-yellow-200 p-2.5 rounded-lg">
+                        开启后后台将每小时自动清理超过 <strong v-text="retentionForm.days"></strong> 天的逐条明细，已清理明细无法恢复。
+                    </div>
+                </div>
+                <div class="px-6 py-4 border-t border-gray-100 bg-gray-50 flex justify-end gap-2">
+                    <button type="button" @click="closeRetentionModal" :disabled="savingRetention" class="hub-btn hub-btn-secondary">取消</button>
+                    <button type="button" @click="saveRetentionConfig" :disabled="savingRetention" class="hub-btn hub-btn-primary">
+                        <span v-text="savingRetention ? '保存中...' : '保存设置'"></span>
                     </button>
                 </div>
             </div>

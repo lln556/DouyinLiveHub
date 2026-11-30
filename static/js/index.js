@@ -7,8 +7,24 @@ const app = new Vue({
         showAddModal: false,
         showProxyModal: false,
         showCookieModal: false,
+        showRetentionModal: false,
         addingRoom: false,
         savingProxy: false,
+        savingRetention: false,
+        retention: {
+            loaded: false,
+            days: 0
+        },
+        retentionForm: {
+            days: 0
+        },
+        retentionPresets: [
+            { days: 0, label: '永久保留' },
+            { days: 30, label: '30 天' },
+            { days: 90, label: '90 天' },
+            { days: 180, label: '180 天' },
+            { days: 365, label: '365 天' }
+        ],
         cookieSaving: false,
         cookiePoolSaving: false,
         cookieChecking: false,
@@ -106,12 +122,21 @@ const app = new Vue({
                     onDismiss: () => this.closeCookieModal()
                 });
             });
+        },
+        showRetentionModal(val) {
+            this.$nextTick(() => {
+                window.HubUI.syncModalDialog(this.$refs.retentionModal, val, {
+                    getClosedBy: () => (this.savingRetention ? 'none' : 'any'),
+                    onDismiss: () => this.closeRetentionModal()
+                });
+            });
         }
     },
     mounted() {
         this._addRoomCompEndAt = null;
         this.refreshDashboard();
         this.loadProxyConfig();
+        this.loadRetentionConfig();
 
         this._visibilityHandler = () => {
             if (!document.hidden) {
@@ -154,6 +179,14 @@ const app = new Vue({
             if (!this.douyinCookie.configured) return '';
             const map = { healthy: 'is-ready', suspect: 'is-warn', dead: 'is-danger' };
             return map[this.cookieHealth.status] || '';
+        },
+        retentionStatusText() {
+            if (!this.retention.loaded) return '...';
+            return this.retention.days === 0 ? '永久' : `近 ${this.retention.days} 天`;
+        },
+        retentionPillClass() {
+            if (!this.retention.loaded) return '';
+            return this.retention.days === 0 ? 'is-ready' : 'is-warn';
         },
         cookiePoolStrategies() {
             if (Array.isArray(this.cookiePool.available_strategies) && this.cookiePool.available_strategies.length > 0) {
@@ -210,6 +243,7 @@ const app = new Vue({
             if (
                 (kind === 'add' && this.addingRoom) ||
                 (kind === 'proxy' && this.savingProxy) ||
+                (kind === 'retention' && this.savingRetention) ||
                 (kind === 'cookie' && (this.cookieSaving || this.cookiePoolSaving))
             ) {
                 event.preventDefault();
@@ -220,6 +254,8 @@ const app = new Vue({
                 this.showAddModal = false;
             } else if (kind === 'proxy') {
                 this.showProxyModal = false;
+            } else if (kind === 'retention') {
+                this.showRetentionModal = false;
             } else if (kind === 'cookie') {
                 this.showCookieModal = false;
             }
@@ -681,6 +717,65 @@ const app = new Vue({
                 window.HubUI.toast('更新失败: ' + error.message, 'error');
             } finally {
                 this.savingProxy = false;
+            }
+        },
+        async loadRetentionConfig() {
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/settings/retention');
+                if (ok && typeof data.retention_days === 'number') {
+                    this.retention.days = data.retention_days;
+                    this.retention.loaded = true;
+                }
+            } catch (error) {
+                console.error('加载数据保留配置失败:', error);
+            }
+        },
+        openRetentionModal() {
+            this.retentionForm.days = this.retention.days;
+            this.showRetentionModal = true;
+            this.loadRetentionConfig().then(() => {
+                if (!this.savingRetention) {
+                    this.retentionForm.days = this.retention.days;
+                }
+            });
+        },
+        closeRetentionModal() {
+            if (!this.savingRetention) {
+                this.showRetentionModal = false;
+            }
+        },
+        async saveRetentionConfig() {
+            if (this.savingRetention) return;
+            const days = Number(this.retentionForm.days);
+            if (!Number.isInteger(days) || days < 0 || days > 3650) {
+                window.HubUI.toast('请输入 0 到 3650 之间的整数（0 表示永久保留）', 'warning');
+                return;
+            }
+
+            this.savingRetention = true;
+            try {
+                const { ok, data } = await window.HubUI.requestJson('/api/settings/retention', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ retention_days: days })
+                });
+                if (ok) {
+                    this.retention.days = data.retention_days;
+                    this.retention.loaded = true;
+                    this.savingRetention = false;
+                    this.closeRetentionModal();
+                    const persistNote = data.persisted ? '' : '（写入 .env 失败，仅当前运行时生效）';
+                    const summary = data.retention_days === 0
+                        ? '已设置为永久保留明细，已停止自动清理'
+                        : `已设置为保留近 ${data.retention_days} 天明细`;
+                    window.HubUI.toast(`${summary}${persistNote}`, data.persisted ? 'success' : 'warning', 4200);
+                } else {
+                    window.HubUI.toast(data.error || '保存失败', 'error');
+                }
+            } catch (error) {
+                window.HubUI.toast('保存失败: ' + error.message, 'error');
+            } finally {
+                this.savingRetention = false;
             }
         },
         async updateCookieConfig() {

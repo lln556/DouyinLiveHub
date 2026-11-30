@@ -1796,10 +1796,17 @@ class DataService:
             has_pruned = bool(
                 retained_messages > 0
                 and contrib_rows
-                and contrib_score > detail_all['total_value'] + 0.01
+                and (
+                    contrib_score > detail_all['total_value'] + 0.01
+                    or contrib_chat > detail_all['chat_count']
+                    or contrib_gift > detail_all['gift_item_count']
+                )
             )
             all_bucket = {
                 **detail_all,
+                'chat_count': max(detail_all['chat_count'], contrib_chat) if has_pruned else detail_all['chat_count'],
+                'gift_item_count': max(detail_all['gift_item_count'], contrib_gift) if has_pruned else detail_all['gift_item_count'],
+                'total_value': round(max(detail_all['total_value'], contrib_score), 2) if has_pruned else detail_all['total_value'],
                 'like_count': room_like_count,
                 'session_count': session_count,
                 'retained_messages': retained_messages,

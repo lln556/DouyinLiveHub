@@ -532,6 +532,57 @@ def update_proxy_config():
     })
 
 
+@app.route('/api/settings/retention', methods=['GET'])
+def get_retention_settings():
+    """获取明细数据保留天数配置"""
+    days = int(getattr(config, 'DATA_RETENTION_DAYS', 90) or 0)
+    return jsonify({
+        'retention_days': days,
+        'cleanup_enabled': days > 0,
+    })
+
+
+@app.route('/api/settings/retention', methods=['POST'])
+def update_retention_settings():
+    """动态更新明细数据保留天数（0 表示永久保留），并持久化到 .env。"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': '配置必须为对象'}), 400
+    raw_days = data.get('retention_days')
+    if isinstance(raw_days, bool) or not isinstance(raw_days, (int, str)):
+        return jsonify({'error': '保留天数必须为 0 到 3650 的整数（0 表示永久保留）'}), 400
+    try:
+        days = int(str(raw_days).strip())
+    except (ValueError, TypeError):
+        return jsonify({'error': '保留天数必须为 0 到 3650 的整数（0 表示永久保留）'}), 400
+    if not 0 <= days <= 3650:
+        return jsonify({'error': '保留天数必须为 0 到 3650 的整数（0 表示永久保留）'}), 400
+
+    config.DATA_RETENTION_DAYS = days
+    try:
+        scheduler_service.sync_cleanup_job()
+    except Exception:
+        logger.exception('同步旧数据定时清理任务失败')
+
+    persisted = True
+    persist_error = None
+    try:
+        update_env_value('DATA_RETENTION_DAYS', str(days))
+    except Exception:
+        persisted = False
+        persist_error = '写入 .env 失败，仅在当前运行时生效'
+        logger.exception('写入 .env 失败，DATA_RETENTION_DAYS 仅在当前运行时生效')
+
+    logger.info(f"数据保留配置已更新: DATA_RETENTION_DAYS={days}, persisted={persisted}")
+    return jsonify({
+        'success': True,
+        'retention_days': days,
+        'cleanup_enabled': days > 0,
+        'persisted': persisted,
+        'persist_error': persist_error,
+    })
+
+
 def _is_valid_proxy_host(host):
     if not isinstance(host, str) or not host or re.search(r'[@/\\\s]', host):
         return False

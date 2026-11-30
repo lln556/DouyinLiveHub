@@ -173,6 +173,56 @@ def test_level_fallback_on_empty_session_and_pruned_related_rooms(svc):
     assert all_pruned['scope_summary']['all']['has_pruned_history'] is True
 
 
+def test_partially_pruned_history_uses_contribution_totals_for_all_bucket(svc):
+    svc.create_live_room('room-p', anchor_name='长青主播')
+    s_recent = svc.create_live_session(
+        'room-p', anchor_name='长青主播', status='ended',
+        start_time=datetime(2026, 11, 1, 20, 0, tzinfo=CHINA_TZ),
+        end_time=datetime(2026, 11, 1, 22, 0, tzinfo=CHINA_TZ),
+    )
+    svc.save_chat_message(
+        'room-p', live_session_id=s_recent.id, anchor_name='长青主播',
+        user_id='u_vet', user_name='老大哥', user_level=49, content='最近弹幕',
+        created_at=datetime(2026, 11, 1, 20, 10, tzinfo=CHINA_TZ),
+    )
+    svc.save_gift_message(
+        'room-p', live_session_id=s_recent.id, anchor_name='长青主播',
+        user_id='u_vet', user_name='老大哥', user_level=49,
+        gift_name='星光闪耀', gift_count=6, gift_price=9.0, total_value=54.0,
+        created_at=datetime(2026, 11, 1, 20, 12, tzinfo=CHINA_TZ),
+    )
+    svc.update_user_contribution(
+        'room-p', '长青主播', 'u_vet', '老大哥',
+        gift_value=12000.0, gift_count=200, chat_count=150, like_count=800, user_level=49,
+    )
+
+    res = svc.get_user_messages(
+        live_id='room-p',
+        user_id='u_vet',
+        start_date='2026-10-31',
+        end_date='2026-11-30',
+        anchor_start_date='2026-10-31',
+        anchor_end_date='2026-11-30',
+    )
+    all_bucket = res['scope_summary']['all']
+    assert all_bucket['has_pruned_history'] is True
+    assert all_bucket['chat_count'] == 150
+    assert all_bucket['gift_item_count'] == 200
+    assert all_bucket['total_value'] == 12000.0
+    assert all_bucket['like_count'] == 800
+    # Retained viewable message counts stay aligned with the actual list/tabs
+    assert all_bucket['gift_count'] == 1
+    assert all_bucket['total_messages'] == 2
+    assert all_bucket['retained_messages'] == 2
+
+    focus_bucket = res['scope_summary']['focus']
+    assert focus_bucket['chat_count'] == 1
+    assert focus_bucket['gift_count'] == 1
+    assert focus_bucket['gift_item_count'] == 6
+    assert focus_bucket['total_value'] == 54.0
+    assert focus_bucket['total_messages'] == 2
+
+
 def test_cross_room_anchor_rejected_and_global_does_not_autodetect(svc):
     svc.create_live_room('room-a', anchor_name='甲')
     svc.create_live_room('room-b', anchor_name='乙')

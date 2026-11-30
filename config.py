@@ -187,6 +187,15 @@ ANTI_DETECTION_JITTER_RANGE = int(os.getenv('ANTI_DETECTION_JITTER_RANGE', '5'))
 
 # 数据保留配置
 DATA_RETENTION_DAYS = int(os.getenv('DATA_RETENTION_DAYS', '90'))  # 数据保留天数，0表示永久保留
+if 'pytest' not in sys.modules:
+    persisted_retention = dotenv_values(BASE_DIR / '.env', interpolate=False).get('DATA_RETENTION_DAYS')
+    if persisted_retention is not None and persisted_retention.strip() != '':
+        try:
+            parsed_retention = int(persisted_retention.strip())
+            if parsed_retention >= 0:
+                DATA_RETENTION_DAYS = parsed_retention
+        except ValueError:
+            logger.warning('DATA_RETENTION_DAYS 配置无效，已回退环境变量/默认值')
 
 # 日志配置
 LOG_LEVEL = os.getenv('LOG_LEVEL', 'INFO')

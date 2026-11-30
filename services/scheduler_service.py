@@ -54,14 +54,7 @@ class SchedulerService:
         )
 
         # 3. 每小时清理旧数据
-        if config.DATA_RETENTION_DAYS > 0:
-            self.scheduler.add_job(
-                self._cleanup_old_data,
-                'interval',
-                seconds=config.SCHEDULER_CLEANUPOldData_INTERVAL,
-                id='cleanup_old_data',
-                name='清理旧数据'
-            )
+        self.sync_cleanup_job()
 
         # 4. 启动时自动启动所有24h监控房间
         self.scheduler.add_job(
@@ -114,6 +107,24 @@ class SchedulerService:
                 logger.debug(f"定时任务: 保存了 {saved_count} 个房间的统计快照")
         except Exception as e:
             logger.error(f"保存统计快照时出错: {e}")
+
+    def sync_cleanup_job(self):
+        """按当前 DATA_RETENTION_DAYS 动态启停定时清理任务。"""
+        existing = self.scheduler.get_job('cleanup_old_data')
+        if config.DATA_RETENTION_DAYS > 0:
+            if existing is None:
+                self.scheduler.add_job(
+                    self._cleanup_old_data,
+                    'interval',
+                    seconds=config.SCHEDULER_CLEANUPOldData_INTERVAL,
+                    id='cleanup_old_data',
+                    name='清理旧数据',
+                    replace_existing=True
+                )
+                logger.info(f"已启用旧数据定时清理任务（保留 {config.DATA_RETENTION_DAYS} 天）")
+        elif existing is not None:
+            self.remove_job('cleanup_old_data')
+            logger.info("已停用旧数据定时清理任务（永久保留）")
 
     def _cleanup_old_data(self):
         """清理旧数据"""
