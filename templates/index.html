@@ -26,12 +26,23 @@
                     </span>
                     <span>抖音直播记录站</span>
                 </a>
-                <div class="hub-nav-links">
+                <div class="hub-nav-links" data-tour-step="nav-links">
                     <a href="/" class="hub-nav-link is-active" aria-current="page">直播控制台</a>
                     <a href="/stats" class="hub-nav-link">数据统计</a>
                     <a href="/history" class="hub-nav-link">归档管理</a>
                 </div>
                 <div class="hub-nav-right">
+                    <button
+                        type="button"
+                        ref="guideTriggerBtn"
+                        @click="openOnboardingGuide"
+                        class="hub-guide-btn"
+                        title="查看新部署上手指引与功能导览">
+                        <svg class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 0113 8a3.001 3.001 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/>
+                        </svg>
+                        <span>使用指引</span>
+                    </button>
                     <form method="post" action="/logout" class="inline">
                         <button type="submit" class="hub-logout-btn">退出登录</button>
                     </form>
@@ -53,6 +64,7 @@
                     <h1 class="text-lg font-bold text-gray-900 mr-1">监控控制台</h1>
                     <button
                         type="button"
+                        data-tour-step="proxy"
                         @click="openProxyModal"
                         :class="['status-pill', proxy.enabled ? 'is-ready' : '']"
                         title="点击配置网络代理">
@@ -61,6 +73,7 @@
                     </button>
                     <button
                         type="button"
+                        data-tour-step="cookie"
                         @click="openCookieModal"
                         :class="['status-pill', cookiePillClass]"
                         title="点击更新或测活抖音 Cookie">
@@ -69,6 +82,7 @@
                     </button>
                     <button
                         type="button"
+                        data-tour-step="retention"
                         @click="openRetentionModal"
                         :class="['status-pill', retentionPillClass]"
                         title="点击设置弹幕与礼物明细保留天数">
@@ -78,7 +92,7 @@
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" @click="openAddModal" class="hub-btn hub-btn-primary">
+                    <button type="button" data-tour-step="add-room" @click="openAddModal" class="hub-btn hub-btn-primary">
                         + 添加直播间
                     </button>
                     <button type="button" @click="openProxyModal" class="hub-btn hub-btn-secondary">
@@ -93,8 +107,91 @@
                 </div>
             </section>
 
+            <!-- 新部署快速上手配置清单（非阻塞，自动感知配置完成进度） -->
+            <section
+                v-if="showOnboardingChecklist"
+                v-cloak
+                class="hub-onboarding-card"
+                aria-labelledby="onboarding-checklist-title">
+                <div class="hub-onboarding-header">
+                    <div>
+                        <div class="hub-onboarding-title-row">
+                            <h2 id="onboarding-checklist-title" class="hub-onboarding-title">快速上手 · 新部署配置清单</h2>
+                            <span
+                                :class="['hub-onboarding-badge hub-num', onboardingCompletedCount === 3 ? 'is-complete' : '']"
+                                v-text="onboardingCompletedCount === 3 ? '全部就绪 (3/3)' : '已完成 ' + onboardingCompletedCount + ' / 3'"></span>
+                        </div>
+                        <p class="hub-onboarding-subtitle">完成以下 3 步即可稳定记录弹幕与礼物，也可点击右侧开启交互式界面导览。</p>
+                    </div>
+                    <div class="hub-onboarding-actions">
+                        <button type="button" @click="startTour(0)" class="hub-btn hub-btn-primary">
+                            开始界面导览
+                        </button>
+                        <button type="button" @click="dismissOnboardingChecklist" class="hub-btn hub-btn-secondary">
+                            不再提示
+                        </button>
+                    </div>
+                </div>
+                <div class="hub-onboarding-progress" aria-hidden="true">
+                    <div class="hub-onboarding-progress-bar" :style="{ width: onboardingProgressPercent + '%' }"></div>
+                </div>
+                <div class="hub-onboarding-grid">
+                    <div :class="['hub-onboarding-step', onboardingStepsStatus.cookieDone ? 'is-done' : '']">
+                        <div class="hub-onboarding-step-head">
+                            <span class="hub-onboarding-step-num" v-text="onboardingStepsStatus.cookieDone ? '✓' : '1'"></span>
+                            <div>
+                                <div class="hub-onboarding-step-title">配置抖音 Cookie（推荐）</div>
+                                <div class="hub-onboarding-step-desc">游客身份可能收不到礼物推送；支持配置多账号 Cookie 池自动轮询与测活防掉线。</div>
+                            </div>
+                        </div>
+                        <div class="hub-onboarding-step-foot">
+                            <span
+                                :class="['hub-onboarding-step-state', onboardingStepsStatus.cookieDone ? 'is-ok' : 'is-warn']"
+                                v-text="onboardingStepsStatus.cookieText"></span>
+                            <button type="button" @click="openCookieModal" class="hub-btn hub-btn-secondary">
+                                <span v-text="onboardingStepsStatus.cookieDone ? '管理 Cookie' : '去配置 Cookie'"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <div :class="['hub-onboarding-step', onboardingStepsStatus.retentionDone ? 'is-done' : '']">
+                        <div class="hub-onboarding-step-head">
+                            <span class="hub-onboarding-step-num" v-text="onboardingStepsStatus.retentionDone ? '✓' : '2'"></span>
+                            <div>
+                                <div class="hub-onboarding-step-title">确认明细保留周期</div>
+                                <div class="hub-onboarding-step-desc">汇总数据永久保存；逐条弹幕与礼物明细默认保留 90 天，需要长期查明细建议设为永久。</div>
+                            </div>
+                        </div>
+                        <div class="hub-onboarding-step-foot">
+                            <span
+                                :class="['hub-onboarding-step-state', retention.days === 0 ? 'is-ok' : 'is-warn']"
+                                v-text="'当前：' + retentionStatusText"></span>
+                            <button type="button" @click="openRetentionModal" class="hub-btn hub-btn-secondary">
+                                调整保留周期
+                            </button>
+                        </div>
+                    </div>
+                    <div :class="['hub-onboarding-step', onboardingStepsStatus.roomDone ? 'is-done' : '']">
+                        <div class="hub-onboarding-step-head">
+                            <span class="hub-onboarding-step-num" v-text="onboardingStepsStatus.roomDone ? '✓' : '3'"></span>
+                            <div>
+                                <div class="hub-onboarding-step-title">添加第一个直播间</div>
+                                <div class="hub-onboarding-step-desc">粘贴直播间链接或房间号即可接入，开启后自动 24 小时监测开播、下播并保存数据。</div>
+                            </div>
+                        </div>
+                        <div class="hub-onboarding-step-foot">
+                            <span
+                                :class="['hub-onboarding-step-state', onboardingStepsStatus.roomDone ? 'is-ok' : '']"
+                                v-text="onboardingStepsStatus.roomDone ? '已接入 ' + (rooms.length + (stats.archived_rooms || 0)) + ' 个房间' : '尚未接入房间'"></span>
+                            <button type="button" @click="openAddModal" class="hub-btn hub-btn-secondary">
+                                <span v-text="onboardingStepsStatus.roomDone ? '继续添加' : '立即添加房间'"></span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- 交互式状态筛选卡（点击即可按状态筛选房间） -->
-            <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" aria-label="状态筛选">
+            <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" data-tour-step="filters" aria-label="状态筛选">
                 <button
                     type="button"
                     @click="setStatusFilter('all')"
@@ -776,6 +873,77 @@
                 </div>
             </div>
         </dialog>
+
+        <!-- 交互式功能导览：聚光灯高亮框 + 顶层 manual popover 气泡 -->
+        <div
+            v-if="tourActive && tourSpotlightStyle"
+            class="hub-tour-spotlight"
+            :style="tourSpotlightStyle"
+            aria-hidden="true">
+        </div>
+        <div
+            ref="tourPopover"
+            id="hub-onboarding-tour"
+            popover="manual"
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="hub-tour-title"
+            aria-describedby="hub-tour-desc"
+            :data-anchor-mode="tourAnchorMode"
+            :style="tourPopoverFallbackStyle"
+            class="hub-tour-popover">
+            <div v-if="tourActive && currentTourStep" class="hub-tour-inner">
+                <div class="hub-tour-meta">
+                    <span class="hub-tour-step-pill hub-num" v-text="'导览 ' + (tourStepIndex + 1) + ' / ' + tourSteps.length"></span>
+                    <button
+                        type="button"
+                        @click="endTour()"
+                        aria-label="关闭功能导览"
+                        class="hub-tour-close-btn">&times;</button>
+                </div>
+                <h3 id="hub-tour-title" class="hub-tour-title" v-text="currentTourStep.title"></h3>
+                <p id="hub-tour-desc" class="hub-tour-desc" v-text="currentTourStep.description"></p>
+                <div v-if="currentTourStep.tip" class="hub-tour-tip" v-text="currentTourStep.tip"></div>
+                <div class="hub-tour-footer">
+                    <div class="hub-tour-dots" aria-hidden="true">
+                        <span
+                            v-for="(step, idx) in tourSteps"
+                            :key="step.id"
+                            :class="['hub-tour-dot', idx === tourStepIndex ? 'is-active' : '']"></span>
+                    </div>
+                    <div class="hub-tour-nav">
+                        <button
+                            v-if="currentTourStep.actionLabel"
+                            type="button"
+                            @click="triggerTourStepAction"
+                            class="hub-btn hub-btn-secondary"
+                            v-text="currentTourStep.actionLabel">
+                        </button>
+                        <button
+                            v-if="tourStepIndex > 0"
+                            type="button"
+                            @click="prevTourStep"
+                            class="hub-btn hub-btn-secondary">
+                            上一步
+                        </button>
+                        <button
+                            v-else
+                            type="button"
+                            @click="endTour()"
+                            class="hub-btn hub-btn-secondary">
+                            跳过
+                        </button>
+                        <button
+                            ref="tourPrimaryBtn"
+                            type="button"
+                            @click="nextTourStep"
+                            class="hub-btn hub-btn-primary">
+                            <span v-text="tourStepIndex === tourSteps.length - 1 ? '完成导览' : '下一步'"></span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script src="/static/js/ui-kit.js?v={{ asset_v('js/ui-kit.js') }}"></script>

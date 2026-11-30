@@ -1,9 +1,94 @@
 /**
  * 首页 - 直播监控控制台逻辑
  */
+const ONBOARDING_DISMISSED_KEY = 'douyin_hub_onboarding_dismissed_v1';
+const ONBOARDING_RETENTION_ACK_KEY = 'douyin_hub_retention_reviewed_v1';
+
+function readStorageFlag(key) {
+    try {
+        return window.localStorage?.getItem(key) === '1';
+    } catch {
+        return false;
+    }
+}
+
+function writeStorageFlag(key, enabled) {
+    try {
+        if (!window.localStorage) return;
+        if (enabled) {
+            window.localStorage.setItem(key, '1');
+        } else {
+            window.localStorage.removeItem(key);
+        }
+    } catch {
+        // 忽略受限存储环境
+    }
+}
+
 const app = new Vue({
     el: '#app',
     data: {
+        dashboardLoaded: false,
+        onboardingDismissed: readStorageFlag(ONBOARDING_DISMISSED_KEY),
+        onboardingRetentionReviewed: readStorageFlag(ONBOARDING_RETENTION_ACK_KEY),
+        onboardingChecklistForceShow: false,
+        tourActive: false,
+        tourStepIndex: 0,
+        tourAnchorMode: 'js',
+        tourSpotlightStyle: null,
+        tourPopoverFallbackStyle: null,
+        tourSteps: [
+            {
+                id: 'add-room',
+                selector: '[data-tour-step="add-room"]',
+                title: '第一步：添加要监控的直播间',
+                description: '支持直接粘贴抖音直播间分享口令、网页链接或房间号，系统会自动提取房间标识并开始 24 小时自动监测开播与录制消息。',
+                tip: '提示：添加后即可自动监听开播状态，开播时自动连接并记录弹幕、礼物和场次统计。',
+                actionLabel: '立即添加',
+                action: 'addRoom'
+            },
+            {
+                id: 'cookie',
+                selector: '[data-tour-step="cookie"]',
+                title: '第二步：配置抖音 Cookie（接收礼物必备）',
+                description: '抖音游客身份可能无法接收礼物推送。点击这里可配置登录态 Cookie，并支持添加多账号组成 Cookie 池，自动轮询、测活与失活切换。',
+                tip: '提示：从已登录 live.douyin.com 的浏览器复制完整 Cookie 粘贴即可，系统会即时测活。',
+                actionLabel: '配置 Cookie',
+                action: 'cookie'
+            },
+            {
+                id: 'retention',
+                selector: '[data-tour-step="retention"]',
+                title: '第三步：设置明细保留周期',
+                description: '可自由设定逐条弹幕、礼物明细与状态快照的自动清理天数，或选择「永久保留」。保存后立即生效并自动持久化。',
+                tip: '说明：无论明细保留几天，用户的历史累计贡献（总钻石/总弹幕/总礼物/总点赞）与直播场次汇总都会永久保存。',
+                actionLabel: '调整保留天数',
+                action: 'retention'
+            },
+            {
+                id: 'proxy',
+                selector: '[data-tour-step="proxy"]',
+                title: '第四步：按需配置网络代理',
+                description: '如果部署环境需要通过 HTTP 或 SOCKS5 代理访问抖音直播间，可在此一键开启并填写代理地址与端口。',
+                tip: '提示：国内直连环境保持未启用即可，无需额外配置。',
+                actionLabel: '代理设置',
+                action: 'proxy'
+            },
+            {
+                id: 'filters',
+                selector: '[data-tour-step="filters"]',
+                title: '第五步：状态筛选与实时大屏',
+                description: '点击任意状态统计卡即可按「直播监控中 / 等待开播 / 已停止」快速筛选，正在直播的房间会自动置顶；点击房间名称可进入实时弹幕大屏。',
+                tip: '提示：房间页支持搜索历史观众发言、查看当前场次与全历史消息记录。'
+            },
+            {
+                id: 'nav-links',
+                selector: '[data-tour-step="nav-links"]',
+                title: '第六步：数据统计与归档管理',
+                description: '前往「数据统计」查看多日收入趋势、场次报表、贡献榜与用户全历史弹幕；暂不常驻监控的房间可归档到「归档管理」，历史数据完整保留。',
+                tip: '提示：随时可点击右上角「使用指引」重新打开本导览。'
+            }
+        ],
         showAddModal: false,
         showProxyModal: false,
         showCookieModal: false,
@@ -160,8 +245,46 @@ const app = new Vue({
         if (this._visibilityHandler) {
             document.removeEventListener('visibilitychange', this._visibilityHandler);
         }
+        this.teardownTourListeners();
+        this.clearTourAnchor();
     },
     computed: {
+        currentTourStep() {
+            return this.tourSteps[this.tourStepIndex] || null;
+        },
+        onboardingStepsStatus() {
+            const pool = this.douyinCookie?.pool || this.cookieHealth?.pool || null;
+            const cookieConfigured = Boolean(this.douyinCookie.configured || (pool && pool.enabled_count > 0));
+            const cookieHealthy = cookieConfigured && this.cookieHealth.status !== 'dead';
+            let cookieText = '尚未配置';
+            if (cookieConfigured) {
+                cookieText = this.cookieHealth.status === 'dead'
+                    ? '已失活，请更新'
+                    : `已配置（${this.cookieHealthText}）`;
+            }
+            const totalRoomsCount = this.rooms.length + Number(this.stats.archived_rooms || 0);
+            const roomDone = totalRoomsCount > 0;
+            const retentionDone = this.retention.loaded && (this.retention.days === 0 || this.onboardingRetentionReviewed);
+            return {
+                cookieDone: cookieHealthy,
+                cookieText,
+                retentionDone,
+                roomDone
+            };
+        },
+        onboardingCompletedCount() {
+            const s = this.onboardingStepsStatus;
+            return (s.cookieDone ? 1 : 0) + (s.retentionDone ? 1 : 0) + (s.roomDone ? 1 : 0);
+        },
+        onboardingProgressPercent() {
+            return Math.round((this.onboardingCompletedCount / 3) * 100);
+        },
+        showOnboardingChecklist() {
+            if (this.onboardingChecklistForceShow) return true;
+            if (!this.dashboardLoaded || !this.retention.loaded) return false;
+            if (this.onboardingDismissed) return false;
+            return !this.onboardingStepsStatus.roomDone || !this.onboardingStepsStatus.cookieDone;
+        },
         cookieHealth() {
             return this.douyinCookie?.health || { status: 'unknown' };
         },
@@ -299,6 +422,7 @@ const app = new Vue({
                     this.loadStats(options),
                     this.loadCookieConfig(options)
                 ]);
+                this.dashboardLoaded = true;
             } finally {
                 this.refreshInFlight = false;
             }
@@ -762,6 +886,8 @@ const app = new Vue({
                 if (ok) {
                     this.retention.days = data.retention_days;
                     this.retention.loaded = true;
+                    this.onboardingRetentionReviewed = true;
+                    writeStorageFlag(ONBOARDING_RETENTION_ACK_KEY, true);
                     this.savingRetention = false;
                     this.closeRetentionModal();
                     const persistNote = data.persisted ? '' : '（写入 .env 失败，仅当前运行时生效）';
@@ -776,6 +902,260 @@ const app = new Vue({
                 window.HubUI.toast('保存失败: ' + error.message, 'error');
             } finally {
                 this.savingRetention = false;
+            }
+        },
+        dismissOnboardingChecklist() {
+            this.onboardingDismissed = true;
+            this.onboardingChecklistForceShow = false;
+            writeStorageFlag(ONBOARDING_DISMISSED_KEY, true);
+            window.HubUI.toast('已收起配置清单，随时可点击右上角「使用指引」重新查看', 'info', 3600);
+        },
+        openOnboardingGuide() {
+            if (this.tourActive) {
+                this.endTour();
+                return;
+            }
+            this.startTour(0, { returnFocusEl: this.$refs.guideTriggerBtn });
+        },
+        supportsNativeTourAnchor() {
+            return Boolean(
+                window.CSS?.supports?.('position-area: block-end') &&
+                window.CSS?.supports?.('anchor-name: --hub-tour-target')
+            );
+        },
+        clearTourAnchor() {
+            if (this._activeTourTargetEl) {
+                this._activeTourTargetEl.removeAttribute('data-tour-anchor');
+                this._activeTourTargetEl = null;
+            }
+        },
+        setupTourListeners() {
+            if (this._tourBound) return;
+            this._tourBound = true;
+            this._tourKeyHandler = (event) => {
+                if (!this.tourActive) return;
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    this.endTour();
+                    return;
+                }
+                const tag = event.target?.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+                if (event.key === 'ArrowRight') {
+                    event.preventDefault();
+                    this.nextTourStep();
+                } else if (event.key === 'ArrowLeft') {
+                    event.preventDefault();
+                    this.prevTourStep();
+                }
+            };
+            this._tourViewportHandler = () => {
+                if (!this.tourActive) return;
+                if (this._tourPositionRaf) {
+                    window.cancelAnimationFrame(this._tourPositionRaf);
+                }
+                this._tourPositionRaf = window.requestAnimationFrame(() => {
+                    this._tourPositionRaf = null;
+                    this.positionTourOverlay();
+                });
+            };
+            document.addEventListener('keydown', this._tourKeyHandler);
+            window.addEventListener('resize', this._tourViewportHandler);
+            window.addEventListener('scroll', this._tourViewportHandler, true);
+        },
+        teardownTourListeners() {
+            if (!this._tourBound) return;
+            this._tourBound = false;
+            if (this._tourPositionRaf) {
+                window.cancelAnimationFrame(this._tourPositionRaf);
+                this._tourPositionRaf = null;
+            }
+            if (this._tourKeyHandler) {
+                document.removeEventListener('keydown', this._tourKeyHandler);
+            }
+            if (this._tourViewportHandler) {
+                window.removeEventListener('resize', this._tourViewportHandler);
+                window.removeEventListener('scroll', this._tourViewportHandler, true);
+            }
+        },
+        startTour(stepIndex = 0, options = {}) {
+            this._tourReturnFocusEl = options.returnFocusEl || document.activeElement || this.$refs.guideTriggerBtn;
+            this.tourStepIndex = Math.max(0, Math.min(stepIndex, this.tourSteps.length - 1));
+            this.tourActive = true;
+            this.setupTourListeners();
+            this.$nextTick(() => {
+                this.activateTourStep({ focusPrimary: true });
+            });
+        },
+        activateTourStep({ focusPrimary = false } = {}) {
+            this.clearTourAnchor();
+            const step = this.currentTourStep;
+            const targetEl = step?.selector ? document.querySelector(step.selector) : null;
+            if (targetEl) {
+                const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+                targetEl.scrollIntoView({
+                    behavior: reduced ? 'auto' : 'smooth',
+                    block: 'nearest',
+                    inline: 'nearest'
+                });
+                targetEl.setAttribute('data-tour-anchor', 'active');
+                this._activeTourTargetEl = targetEl;
+            }
+
+            const popoverEl = this.$refs.tourPopover;
+            const useCssAnchor = Boolean(
+                targetEl &&
+                window.innerWidth > 640 &&
+                this.supportsNativeTourAnchor() &&
+                typeof popoverEl?.showPopover === 'function'
+            );
+            this.tourAnchorMode = useCssAnchor ? 'css' : 'js';
+            if (useCssAnchor) {
+                this.tourPopoverFallbackStyle = null;
+            }
+
+            if (popoverEl) {
+                popoverEl.removeAttribute('data-closing');
+                if (typeof popoverEl.showPopover === 'function') {
+                    try {
+                        if (!popoverEl.matches(':popover-open')) {
+                            popoverEl.showPopover();
+                        }
+                    } catch {
+                        popoverEl.classList.add('is-fallback-open');
+                    }
+                } else {
+                    popoverEl.classList.add('is-fallback-open');
+                }
+            }
+
+            this.positionTourOverlay();
+            window.setTimeout(() => {
+                if (this.tourActive) {
+                    this.positionTourOverlay();
+                }
+            }, 220);
+
+            if (focusPrimary) {
+                this.$nextTick(() => {
+                    this.$refs.tourPrimaryBtn?.focus();
+                });
+            }
+        },
+        positionTourOverlay() {
+            const targetEl = this._activeTourTargetEl;
+            const popoverEl = this.$refs.tourPopover;
+            if (!targetEl || !document.body.contains(targetEl)) {
+                this.tourSpotlightStyle = null;
+                return;
+            }
+
+            const rect = targetEl.getBoundingClientRect();
+            const pad = 6;
+            this.tourSpotlightStyle = {
+                top: `${Math.max(4, rect.top - pad)}px`,
+                left: `${Math.max(4, rect.left - pad)}px`,
+                width: `${Math.max(24, rect.width + pad * 2)}px`,
+                height: `${Math.max(24, rect.height + pad * 2)}px`
+            };
+
+            const shouldUseCssAnchor = Boolean(
+                window.innerWidth > 640 &&
+                this.supportsNativeTourAnchor() &&
+                typeof popoverEl?.showPopover === 'function'
+            );
+            this.tourAnchorMode = shouldUseCssAnchor ? 'css' : 'js';
+            if (shouldUseCssAnchor) {
+                this.tourPopoverFallbackStyle = null;
+                return;
+            }
+            if (!popoverEl) {
+                return;
+            }
+
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const margin = 12;
+            const gap = 12;
+            const popWidth = Math.min(368, vw - margin * 2);
+            const popHeight = Math.min(popoverEl.offsetHeight || 220, vh - margin * 2);
+
+            if (vw <= 640) {
+                this.tourPopoverFallbackStyle = {
+                    inset: 'auto',
+                    margin: '0',
+                    left: `${margin}px`,
+                    right: `${margin}px`,
+                    bottom: `${margin}px`,
+                    top: 'auto'
+                };
+                return;
+            }
+
+            let top = rect.bottom + gap;
+            if (top + popHeight > vh - margin && rect.top - gap - popHeight >= margin) {
+                top = rect.top - gap - popHeight;
+            } else {
+                top = Math.max(margin, Math.min(top, vh - popHeight - margin));
+            }
+
+            let left = rect.left;
+            if (left + popWidth > vw - margin) {
+                left = vw - popWidth - margin;
+            }
+            left = Math.max(margin, left);
+
+            this.tourPopoverFallbackStyle = {
+                inset: 'auto',
+                margin: '0',
+                top: `${Math.round(top)}px`,
+                left: `${Math.round(left)}px`
+            };
+        },
+        nextTourStep() {
+            if (!this.tourActive) return;
+            if (this.tourStepIndex < this.tourSteps.length - 1) {
+                this.tourStepIndex += 1;
+                this.$nextTick(() => {
+                    this.activateTourStep({ focusPrimary: true });
+                });
+            } else {
+                this.endTour();
+            }
+        },
+        prevTourStep() {
+            if (!this.tourActive || this.tourStepIndex <= 0) return;
+            this.tourStepIndex -= 1;
+            this.$nextTick(() => {
+                this.activateTourStep({ focusPrimary: true });
+            });
+        },
+        async triggerTourStepAction() {
+            const action = this.currentTourStep?.action;
+            await this.endTour({ restoreFocus: false });
+            if (action === 'addRoom') {
+                this.openAddModal();
+            } else if (action === 'cookie') {
+                this.openCookieModal();
+            } else if (action === 'retention') {
+                this.openRetentionModal();
+            } else if (action === 'proxy') {
+                this.openProxyModal();
+            }
+        },
+        async endTour({ restoreFocus = true } = {}) {
+            if (!this.tourActive) return;
+            const popoverEl = this.$refs.tourPopover;
+            const returnEl = this._tourReturnFocusEl;
+            this.teardownTourListeners();
+            this.tourSpotlightStyle = null;
+            await window.HubUI.hideTopLayerPopover(popoverEl);
+            this.clearTourAnchor();
+            this.tourActive = false;
+            this.tourPopoverFallbackStyle = null;
+            this._tourReturnFocusEl = null;
+            if (restoreFocus && returnEl && typeof returnEl.focus === 'function' && document.body.contains(returnEl)) {
+                returnEl.focus();
             }
         },
         async updateCookieConfig() {

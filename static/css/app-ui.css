@@ -1819,6 +1819,383 @@ dialog.hub-modal > :is(.modal-content, .user-modal-content) {
     gap: 10px;
 }
 
+/* ==================== 新部署快速上手指引与交互导览 ==================== */
+
+.hub-guide-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--hub-border);
+    background: var(--hub-surface);
+    color: var(--hub-text-soft);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+
+    &:hover {
+        color: var(--hub-text);
+        border-color: var(--hub-border-strong);
+        background: var(--hub-surface-soft);
+    }
+}
+
+.hub-onboarding-card {
+    background: linear-gradient(180deg, #ffffff 0%, #f9fafb 100%);
+    border: 1px solid var(--hub-border);
+    border-radius: var(--hub-radius);
+    box-shadow: var(--hub-shadow-sm);
+    padding: 16px 20px;
+}
+
+.hub-onboarding-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.hub-onboarding-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.hub-onboarding-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--hub-text);
+    margin: 0;
+}
+
+.hub-onboarding-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--hub-primary-soft);
+    color: var(--hub-text-soft);
+}
+
+.hub-onboarding-badge.is-complete {
+    background: var(--hub-ok-soft);
+    color: var(--hub-ok);
+}
+
+.hub-onboarding-subtitle {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--hub-muted);
+}
+
+.hub-onboarding-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.hub-onboarding-progress {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--hub-border);
+    overflow: hidden;
+    margin-bottom: 14px;
+}
+
+.hub-onboarding-progress-bar {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--hub-ok);
+
+    @media (prefers-reduced-motion: no-preference) {
+        transition: width 0.25s ease;
+    }
+}
+
+.hub-onboarding-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.hub-onboarding-step {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--hub-border);
+    background: var(--hub-surface);
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+
+    &.is-done {
+        background: #fafdfc;
+        border-color: #d1fae5;
+    }
+}
+
+.hub-onboarding-step-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+}
+
+.hub-onboarding-step-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--hub-primary);
+    color: #ffffff;
+    margin-top: 1px;
+}
+
+.hub-onboarding-step.is-done .hub-onboarding-step-num {
+    background: var(--hub-ok);
+}
+
+.hub-onboarding-step-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--hub-text);
+    line-height: 1.35;
+}
+
+.hub-onboarding-step-desc {
+    font-size: 12px;
+    color: var(--hub-muted);
+    line-height: 1.5;
+    margin-top: 4px;
+}
+
+.hub-onboarding-step-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--hub-border);
+}
+
+.hub-onboarding-step-state {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--hub-muted);
+}
+
+.hub-onboarding-step-state.is-ok {
+    color: var(--hub-ok);
+}
+
+.hub-onboarding-step-state.is-warn {
+    color: var(--hub-amber);
+}
+
+/* 交互式聚光灯导览（popover="manual" + CSS Anchor Positioning + Top-Layer 动画） */
+[data-tour-anchor="active"] {
+    anchor-name: --hub-tour-target;
+}
+
+.hub-tour-spotlight {
+    position: fixed;
+    z-index: 60;
+    pointer-events: none;
+    border-radius: 10px;
+    border: 2px solid var(--hub-primary);
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.92), 0 0 0 9999px rgba(15, 23, 42, 0.48);
+
+    @media (prefers-reduced-motion: no-preference) {
+        transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+    }
+}
+
+.hub-tour-popover {
+    width: min(368px, calc(100vw - 24px));
+    max-block-size: calc(100dvh - 24px);
+    overflow-y: auto;
+    padding: 0;
+    border: 1px solid var(--hub-border);
+    border-radius: 12px;
+    background: var(--hub-surface);
+    color: var(--hub-text);
+    box-shadow: var(--hub-shadow-lg);
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 0.2s;
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: translateY(6px);
+    }
+}
+
+@supports not selector(:popover-open) {
+    .hub-tour-popover:not(.\:popover-open):not(.is-fallback-open) {
+        display: none;
+    }
+}
+
+.hub-tour-popover:is(:popover-open, .\:popover-open, .is-fallback-open):where(:not([data-closing])) {
+    opacity: 1;
+
+    @starting-style {
+        opacity: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+        transform: translateY(0);
+
+        @starting-style {
+            transform: translateY(6px);
+        }
+    }
+}
+
+.hub-tour-popover.is-fallback-open {
+    position: fixed;
+    z-index: 90;
+    display: block;
+}
+
+@supports (position-area: block-end) {
+    .hub-tour-popover[data-anchor-mode="css"] {
+        position-anchor: --hub-tour-target;
+        inset: auto;
+        margin: 12px 0;
+        position-area: block-end span-inline-end;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hub-tour-popover {
+        transition-duration: 0.1s;
+    }
+}
+
+.hub-tour-inner {
+    padding: 16px 18px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.hub-tour-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.hub-tour-step-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--hub-primary);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.hub-tour-close-btn {
+    border: none;
+    background: transparent;
+    color: var(--hub-muted);
+    font-size: 20px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+
+    &:hover {
+        color: var(--hub-text);
+        background: var(--hub-primary-soft);
+    }
+}
+
+.hub-tour-title {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--hub-text);
+    line-height: 1.4;
+}
+
+.hub-tour-desc {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--hub-text-soft);
+}
+
+.hub-tour-tip {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--hub-muted);
+    background: var(--hub-surface-soft);
+    border: 1px solid var(--hub-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+}
+
+.hub-tour-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--hub-border);
+}
+
+.hub-tour-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.hub-tour-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--hub-border-strong);
+    transition: width 0.16s ease, background-color 0.16s ease;
+
+    &.is-active {
+        width: 16px;
+        background: var(--hub-primary);
+    }
+}
+
+.hub-tour-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+@media (max-width: 900px) {
+    .hub-onboarding-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 @media (max-width: 768px) {
     .cookie-strategy-grid {
         grid-template-columns: 1fr;

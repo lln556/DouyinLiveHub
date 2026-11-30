@@ -417,6 +417,27 @@
         dialogEl.returnValue = '';
     }
 
+    async function hideTopLayerPopover(popoverEl) {
+        if (!popoverEl) return;
+        const isNativeOpen = typeof popoverEl.hidePopover === 'function' && popoverEl.matches?.(':popover-open');
+        const isFallbackOpen = popoverEl.classList.contains('is-fallback-open');
+        if (!isNativeOpen && !isFallbackOpen) return;
+        if (!supportsTopLayerExit() || isFallbackOpen) {
+            popoverEl.setAttribute('data-closing', '');
+            await waitDialogAnimations(popoverEl, 220);
+            if (!popoverEl.hasAttribute('data-closing')) return;
+            popoverEl.removeAttribute('data-closing');
+        }
+        if (typeof popoverEl.hidePopover === 'function' && popoverEl.matches?.(':popover-open')) {
+            try {
+                popoverEl.hidePopover();
+            } catch {
+                // 忽略已关闭态
+            }
+        }
+        popoverEl.classList.remove('is-fallback-open');
+    }
+
     const BOUND_LIGHT_DISMISS = new WeakSet();
     function ensureDialogLightDismiss(dialogEl, getClosedBy, onDismiss) {
         if (!dialogEl || ('closedBy' in (global.HTMLDialogElement?.prototype || {}))) return;
@@ -989,6 +1010,7 @@
         requestJson,
         supportsTopLayerExit,
         closeTopLayer,
+        hideTopLayerPopover,
         ensureDialogLightDismiss,
         syncModalDialog,
         toast,
