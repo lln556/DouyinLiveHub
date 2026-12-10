@@ -1,15 +1,152 @@
-# DouyinLiveHub
+<div align="center">
 
-[简体中文](README.md) | English
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg" />
+  <img alt="DouyinLiveHub" src="docs/assets/hero-dark.svg" width="100%" />
+</picture>
+</h1>
 
-DouyinLiveHub is a self-hosted web archive for public Douyin livestream interactions, built for personal study and technical research. It runs on Python, Flask, Socket.IO, Protobuf, and MySQL 8 with Docker Compose, storing danmaku, gifts, likes, and session metrics locally for live monitoring and historical review.
+<br />
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/downloads/)
-[![Flask](https://img.shields.io/badge/Flask-3.0%2B-green)](https://flask.palletsprojects.com/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docs.docker.com/compose/)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+**Self-hosted web archive for public Douyin livestream interactions**
+Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose for personal study and technical research.
 
-> All screenshots use sanitized mock data. Streamer names, viewer names, and gift logs shown below are fictional.
+<p>
+  <a href="https://github.com/lln556/DouyinLiveHub/releases"><img src="https://img.shields.io/github/v/release/lln556/DouyinLiveHub?style=flat-square&color=F43F5E&label=Release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/lln556/DouyinLiveHub?style=flat-square&color=334155&label=License" alt="License" /></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" /></a>
+  <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
+  <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
+  <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
+  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-849%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="849 Tests" /></a>
+</p>
+
+<p>
+  <a href="README.md">简体中文</a> ·
+  <strong>English</strong> ·
+  <a href="#core-features">Core features</a> ·
+  <a href="#interface-gallery">Gallery</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+<br />
+
+<img src="docs/assets/demo-preview.gif" alt="DouyinLiveHub Demo Preview" width="880" />
+
+</div>
+
+> [!NOTE]
+> All screenshots and the animated preview use sanitized mock data. Streamer names, viewer names, and gift records shown below are fictional.
+
+---
+
+## Core features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>24/7 multi-room polling</strong><br />
+      Paste a numeric room ID, a Douyin handle, a <code>live.douyin.com</code> URL, or mobile share text. Supports active room pinning, staggered start intervals with random jitter, room archiving, and a first-deploy setup checklist with a guided tour.
+    </td>
+    <td width="50%" valign="top">
+      <strong>DIY box unpacking and deduplication</strong><br />
+      An embedded 1,882-entry official gift ID catalog resolves DIY gift box contents, and BUFF tier tables price upgraded gifts. <code>WebcastBindingGiftMessage</code> effect packets are sampled for diagnostics and excluded from accounting, while <code>trace_id</code> checks (with a persistent <code>msg_id</code> fallback) prevent duplicate writes across reconnects.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Multi-cookie pool with failover</strong><br />
+      Manage multiple browser cookies in the web console with <code>round_robin</code>, <code>least_loaded</code>, or <code>failover</code> allocation, per-entry proxy and User-Agent overrides, scheduled probes, and cooldown reassignment. Entries persist locally in <code>data/cookie_pool.json</code> with <code>0600</code> permissions outside Git.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Live stream backfill and emoji rendering</strong><br />
+      Opening a live room loads the 50 most recent records before streaming over Socket.IO, while offline rooms show the last session summary and rankings. Base official emojis load from 213 bundled local WebP files, while custom emojis and live stickers load from stream-provided CDN URLs.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Multi-range ECharts dashboard and user cards</strong><br />
+      Filter from 7 days to custom dates with shareable deep links (<code>?live_id=...&amp;range=...&amp;session_id=...</code>). Per-session income and like averages exclude zero-value sessions from their denominators, while average duration uses only sessions with a start time. Debounced 350 ms fuzzy search finds nicknames, IDs, or blank nicknames, and user cards toggle between live and historical scopes.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Vendored frontend and 849 automated tests</strong><br />
+      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 33 test files containing 849 pytest cases.
+    </td>
+  </tr>
+</table>
+
+---
+
+## Interface gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/01-home.png"><img src="docs/screenshots/01-home.png" alt="Monitoring console" width="100%" /></a>
+      <br /><sub><strong>Monitoring console</strong> · Status filters, live pinning, and proxy/cookie pills</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/02-room.png"><img src="docs/screenshots/02-room.png" alt="Live room feed" width="100%" /></a>
+      <br /><sub><strong>Live room feed</strong> · 50-message backfill, badges, and contributor/like boards</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/03-stats.png"><img src="docs/screenshots/03-stats.png" alt="Analytics dashboard" width="100%" /></a>
+      <br /><sub><strong>Analytics dashboard</strong> · Core KPIs, ECharts trends, and linked leaderboards</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/05-user-modal.png"><img src="docs/screenshots/05-user-modal.png" alt="Scoped user card" width="100%" /></a>
+      <br /><sub><strong>Scoped user profile card</strong> · Live vs. historical toggle with timestamped logs</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>View additional screenshot (350 ms fuzzy user search dropdown)</summary>
+<br />
+<p align="center">
+  <a href="docs/screenshots/04-search.png"><img src="docs/screenshots/04-search.png" alt="Fuzzy user search" width="85%" /></a>
+  <br /><sub>Type a nickname, user ID, Douyin ID, or a space (for blank nicknames) on the room or stats page</sub>
+</p>
+</details>
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    DY["Douyin Live WebSocket"] --> CRAWL["crawler/<br/>Signatures · Probes · Reconnect"]
+    POOL["services/cookie_pool.py<br/>Multi-Cookie Pool · Health · Failover"] --> CRAWL
+    CRAWL --> PROTO["protobuf/<br/>betterproto Frame Decoding"]
+    PROTO --> HANDLER["ws_handlers/<br/>1,882 Gift Catalog · trace_id Dedupe"]
+    HANDLER --> DB[("MySQL 8<br/>7 Application Tables")]
+    HANDLER --> SIO["Flask-SocketIO<br/>Live Event Broadcast"]
+    SCHED["services/scheduler_service.py<br/>Restarts · Snapshots · Retention"] --> DB
+    DB --> HTTP["app.py & api/rooms.py<br/>HTTP Query & Config API"]
+    SIO --> UI["Web Console<br/>Vue · Tailwind · ECharts · 213 Local Emojis"]
+    HTTP --> UI
+```
+
+<details>
+<summary>Expand module layout and the 7 MySQL tables</summary>
+
+| Layer | Key paths | Responsibilities |
+| :--- | :--- | :--- |
+| Protocol and fetcher | `crawler/`, `protobuf/` | WebSocket sessions, `mini_racer` JS signature generation, room status probes, `betterproto` binary decoding |
+| Services and scheduler | `ws_handlers/`, `services/room_manager.py`, `services/cookie_pool.py`, `services/cookie_health.py`, `services/data_service.py`, `services/scheduler_service.py` | Message routing, DIY box unpacking and replay dedupe, multi-room lifecycles, cookie pool management, SQLAlchemy persistence, periodic jobs |
+| Web and API | `app.py`, `api/rooms.py` | Flask HTTP endpoints, Socket.IO broadcasts, `/login` authentication, runtime proxy and cookie settings |
+| Bundled frontend | `templates/`, `static/`, `static/vendor/`, `data/emoji_img/` | Vue pages, pruned Tailwind CSS, ECharts charts, 213 local WebP base emojis, Gzip and cache headers |
+| Persistence | `models/database.py` | 7 MySQL 8 tables: `live_rooms`, `live_sessions`, `chat_messages`, `gift_messages`, `room_stats`, `user_contributions`, `system_events` |
+
+</details>
+
+---
 
 ## Comparison with saermart/DouyinLiveWebFetcher
 
@@ -25,53 +162,14 @@ DouyinLiveHub builds on [saermart/DouyinLiveWebFetcher](https://github.com/saerm
 | Danmaku rendering | Renders official emojis, rich text, and stickers using 213 local WebP base emoji files | Plain text output |
 | Deployment and access | Docker Compose setup, login protection, and runtime HTTP/SOCKS5 proxy settings | Manual local Python setup |
 
-## Core features
-
-### 1. Monitoring console and room lifecycle
-
-![Monitoring console](docs/screenshots/01-home.png)
-
-- **Status filtering and active room pinning.** Five summary cards filter rooms by home list, live monitoring, waiting, stopped or errored, and archived. Live rooms stay pinned at the top with viewer count and session diamond total.
-- **Flexible room intake.** Paste a numeric room ID, a Douyin handle, a `live.douyin.com` URL, or mobile share text. The backend extracts the identifier and polls status using staggered start intervals and random jitter.
-- **First-deploy onboarding and archiving.** New deployments display a setup checklist and an interactive tour on the home page. You can archive rooms, restore them later, or delete them permanently after confirmation.
-
-### 2. Live room feed, emojis, and gift accounting
-
-![Room detail](docs/screenshots/02-room.png)
-
-- **Cold-start backfill and offline preview.** Opening a live room loads the 50 most recent messages before streaming new events over Socket.IO. When a host is offline, the page displays the closing messages, contribution ranking, and cumulative like ranking from the last session.
-- **Emoji and badge rendering.** The web client renders official emojis, rich-text fragments, and stickers. Base official emojis load from 213 local WebP files bundled in the repository, while custom emojis and live stickers load from Douyin CDN URLs carried in stream messages.
-- **DIY box unpacking and replay deduplication.** An embedded 1,882-entry catalog resolves DIY gift box contents, and BUFF tier tables price upgraded gifts. Combo effect packets (`WebcastBindingGiftMessage`) are sampled for privacy-scrubbed diagnostics and excluded from accounting, while `trace_id` checks (with a persistent `msg_id` fallback) block duplicate records across reconnects.
-
-### 3. Multi-range analytics dashboard
-
-![Analytics dashboard](docs/screenshots/03-stats.png)
-
-- **Automatic default load and deep links.** Opening the stats page loads a 7-day summary across all rooms. Query parameters (`?live_id=...&range=...&session_id=...`) link directly to specific rooms, ranges, and sessions.
-- **Flexible ranges and filtered per-session averages.** Filter by 7 days, 30 days, month, year, all time, or custom dates. Per-session income and like averages exclude zero-value sessions from their respective denominators, while average duration divides by sessions that have a start time.
-- **Synchronized charts and leaderboards.** Switch the ECharts view between revenue, gifts, likes, and peak viewers while updating the contributor board, like board, and session table together.
-
-### 4. Cross-room user search and scoped user cards
-
-![User search](docs/screenshots/04-search.png)
-
-![User card](docs/screenshots/05-user-modal.png)
-
-- **Debounced fuzzy lookup.** Type a nickname, user ID, or Douyin ID in the room or stats page to search automatically after 350 ms. Enter a space to locate blank-nickname accounts.
-- **Live and historical scopes.** Click any viewer name in the message feed, leaderboard, or search dropdown to open a profile card with level badges, totals, and timestamped chat and gift logs. Toggle between the active live session and cumulative history.
-
-### 5. Cookie pool, proxy, and retention controls
-
-- **Multi-cookie pool with failover.** Manage multiple browser cookies in the web console with `round_robin`, `least_loaded`, or `failover` allocation, per-entry proxy and User-Agent overrides, scheduled health checks, failure cooldowns, and automatic room reassignment. Entries persist locally in `data/cookie_pool.json` with `0600` file permissions and stay out of Git.
-- **Authentication and proxy controls.** Setting `AUTH_USERNAME` and `AUTH_PASSWORD` enables `/login` protection. HTTP and SOCKS5 proxies can be updated at runtime from the web UI.
-- **Price overrides and scrubbed packet sampling.** Pass JSON mappings in `GIFT_PRICE_OVERRIDES` to override diamond values for new or special gifts by name. With `GIFT_PACKET_SAMPLING_ENABLED=True`, privacy-scrubbed structures of unusual gift packets are written to `logs/gift_packet_samples.jsonl` for debugging.
-- **Data retention and backups.** Configure `DATA_RETENTION_DAYS` in `.env` or the web settings dialog (`90` days by default; `0` keeps data permanently). Scheduled cleanup prunes expired records from `chat_messages`, `gift_messages`, `room_stats`, and `system_events` in bounded batches while preserving active live sessions. Run `scripts/backup_db.sh` for database backups.
+---
 
 ## Quick start
 
-### Option 1. Docker Compose (recommended)
+### Recommended: Docker Compose
 
-Edit `.env` to replace the placeholder `SECRET_KEY`, login credentials, and MySQL passwords before starting Compose, because `docker-compose.yml` publishes port `7654` on all host interfaces by default.
+> [!IMPORTANT]
+> Edit `.env` to replace the placeholder `SECRET_KEY`, login credentials, and MySQL passwords before starting Compose. `docker-compose.yml` publishes port `7654` on all host interfaces by default.
 
 ```bash
 git clone https://github.com/lln556/DouyinLiveHub.git
@@ -81,9 +179,13 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open `http://localhost:7654` once both containers are healthy. If you set login credentials, the app redirects to `/login`.
+Open `http://localhost:7654` once both containers are healthy. If login credentials are set, the app redirects to `/login`.
 
-Minimum required environment variables are shown below. See [`.env.example`](.env.example) for the full configuration reference.
+> [!TIP]
+> Starting in May 2026, guest connections may not receive gift payloads. Add a browser Cookie under **Cookie settings** in the web console, or configure the multi-cookie pool when monitoring multiple rooms.
+
+<details>
+<summary>View minimum .env variables (full reference in .env.example)</summary>
 
 ```env
 APP_PORT=7654
@@ -96,9 +198,14 @@ MYSQL_PASSWORD=replace-with-db-password
 DOUYIN_COOKIE=
 ```
 
-### Option 2. Local installation with uv
+See [`.env.example`](.env.example) for the full configuration reference.
 
-Ensure you have Python 3.11+, `uv`, and a reachable MySQL 8 database before running these steps. Update `DATABASE_URL` and login credentials in `.env` first.
+</details>
+
+<details>
+<summary>Alternative: local installation with uv (Python 3.11+ / MySQL 8)</summary>
+
+Ensure you have Python 3.11+, `uv`, and a reachable MySQL 8 database, then update `DATABASE_URL`, `SECRET_KEY`, and login credentials in `.env`.
 
 ```bash
 git clone https://github.com/lln556/DouyinLiveHub.git
@@ -110,21 +217,21 @@ cp .env.example .env
 ./scripts/run.sh
 ```
 
-## Architecture and testing
+</details>
 
-The codebase is organized into four layers.
+---
 
-- **Protocol and fetcher layer.** `crawler/` handles WebSocket sessions, JS signature generation via `mini_racer`, and room status checks. `protobuf/` decodes binary frames with `betterproto`.
-- **Service and scheduling layer.** `ws_handlers/` routes parsed messages. `services/` manages room lifecycles (`room_manager.py`), the multi-cookie pool (`cookie_pool.py`), health probes (`cookie_health.py`), SQLAlchemy persistence (`data_service.py`), and background tasks (`scheduler_service.py`).
-- **Web and database layer.** `app.py` and `api/rooms.py` expose Flask HTTP endpoints and Socket.IO broadcasts backed by 7 MySQL 8 tables defined in `models/database.py` (`live_rooms`, `live_sessions`, `chat_messages`, `gift_messages`, `room_stats`, `user_contributions`, and `system_events`).
-- **Bundled frontend layer.** `templates/` and `static/` use Vue, pruned Tailwind CSS, ECharts, and Socket.IO client libraries vendored under `static/vendor/`, served with Gzip compression and cache headers.
+## Testing and quality
 
-The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains 33 test files and 849 pytest cases.
+The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **33 test files and 849 pytest cases**.
 
-Prepare these prerequisites before running tests.
+> [!CAUTION]
+> `tests/.env.test` targets an isolated `douyin_live_test` database on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 7 application tables before every test, so never point it at a database holding real records.
 
-- **Isolated test database.** `tests/.env.test` targets `douyin_live_test` on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 7 application tables before every test, so never point it at a database that holds real data.
-- **Browser E2E setup.** Running `./scripts/test.sh e2e` or the default full run requires Playwright Chromium and a running app server. See [`docs/playwright-harness-design.md`](docs/playwright-harness-design.md) for setup details.
+<details>
+<summary>View test layer commands and E2E prerequisites</summary>
+
+Running `./scripts/test.sh e2e` or the default full run requires Playwright Chromium and a running app server. See [`docs/playwright-harness-design.md`](docs/playwright-harness-design.md) for setup details.
 
 ```bash
 # Run unit tests (no browser required)
@@ -143,19 +250,41 @@ Prepare these prerequisites before running tests.
 uv run pytest --collect-only -q tests/
 ```
 
+</details>
+
+---
+
 ## FAQ
 
-**Why do chat messages arrive while gift events are missing?**
+<details>
+<summary>Why do chat messages arrive while gift events are missing?</summary>
+
 Starting in May 2026, guest connections may not receive gift payloads. Log in at `https://live.douyin.com/`, copy the Cookie header from your browser developer tools, and add it in the web console Cookie settings. Use the multi-cookie pool if you monitor several rooms concurrently.
 
-**How do I fix pricing for a new skin or box gift?**
+</details>
+
+<details>
+<summary>How do I fix pricing for a new skin or box gift?</summary>
+
 Set `GIFT_PRICE_OVERRIDES` in `.env` with a JSON object mapping gift names to diamond prices, such as `GIFT_PRICE_OVERRIDES={"GiftName": 999}`. Keep `GIFT_PACKET_SAMPLING_ENABLED=True` to inspect privacy-scrubbed payload structures in `logs/gift_packet_samples.jsonl`.
 
-**How can the Docker container reach a proxy running on the host?**
+</details>
+
+<details>
+<summary>How can the Docker container reach a proxy running on the host?</summary>
+
 Set the proxy host to `host.docker.internal` in `.env` or the web UI, and allow LAN connections in your host proxy client. `docker-compose.yml` already maps `host.docker.internal:host-gateway`.
 
-**How do I prevent automatic cleanup of old records?**
-Set `DATA_RETENTION_DAYS=0` in `.env` or change the retention option in the web console. The default 90-day cleanup prunes `chat_messages`, `gift_messages`, `room_stats`, and `system_events` while protecting active live sessions.
+</details>
+
+<details>
+<summary>How do I control data retention or back up the database?</summary>
+
+Set `DATA_RETENTION_DAYS` in `.env` or the web settings dialog (`90` days by default; `0` disables scheduled cleanup). Scheduled cleanup prunes expired records from `chat_messages`, `gift_messages`, `room_stats`, and `system_events` in bounded batches, with active live sessions exempted for chat and gift records. Run `scripts/backup_db.sh` for database backups.
+
+</details>
+
+---
 
 ## Disclaimer
 
@@ -170,9 +299,14 @@ Users assume full legal responsibility for how they run this software. The maint
 
 If any part of this repository infringes your rights, open an issue to contact the maintainers for prompt review.
 
+---
+
 ## Credits and license
 
 - Built on [saermart/DouyinLiveWebFetcher](https://github.com/saermart/DouyinLiveWebFetcher) under the [GNU Affero General Public License v3.0](LICENSE).
 - The embedded gift ID catalog references the MIT-licensed `opedium/Barra` seed data and public gift catalog structure.
 
-If this repository helps your learning or personal workflow, consider leaving a Star on GitHub.
+<div align="center">
+  <br />
+  <sub>If this repository helps your learning or personal workflow, consider leaving a Star on GitHub.</sub>
+</div>

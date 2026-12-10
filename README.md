@@ -1,15 +1,152 @@
-# DouyinLiveHub
+<div align="center">
 
-简体中文 | [English](README_EN.md)
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg" />
+  <img alt="DouyinLiveHub" src="docs/assets/hero-dark.svg" width="100%" />
+</picture>
+</h1>
 
-DouyinLiveHub 是一个用于个人学习研究与自托管的抖音直播公开互动记录站。它基于 Python、Flask、Socket.IO、Protobuf 和 MySQL 8 构建，通过 Docker Compose 启动，可将多个直播间的公开弹幕、礼物、点赞与场次数据持久化到本地，并在 Web 端做实时查看、历史回溯与图表分析。
+<br />
 
-[![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://www.python.org/downloads/)
-[![Flask](https://img.shields.io/badge/Flask-3.0%2B-green)](https://flask.palletsprojects.com/)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docs.docker.com/compose/)
-[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+**面向个人学习研究与自托管的抖音直播公开互动记录站**
+基于 Python、Flask、Socket.IO、Protobuf 与 MySQL 8，通过 Docker Compose 启动，将多直播间的公开弹幕、礼物、点赞与场次数据持久化到本地并在 Web 端实时回溯分析。
 
-> 所有截图均使用脱敏 Mock 数据。截图中的主播昵称、观众昵称和礼物记录均为虚构，仅用于界面演示。
+<p>
+  <a href="https://github.com/lln556/DouyinLiveHub/releases"><img src="https://img.shields.io/github/v/release/lln556/DouyinLiveHub?style=flat-square&color=F43F5E&label=Release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/lln556/DouyinLiveHub?style=flat-square&color=334155&label=License" alt="License" /></a>
+  <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" /></a>
+  <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
+  <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
+  <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
+  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-849%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="849 Tests" /></a>
+</p>
+
+<p>
+  <strong>简体中文</strong> ·
+  <a href="README_EN.md">English</a> ·
+  <a href="#核心能力">核心能力</a> ·
+  <a href="#界面预览">界面预览</a> ·
+  <a href="#系统架构">系统架构</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#常见问题">常见问题</a>
+</p>
+
+<br />
+
+<img src="docs/assets/demo-preview.gif" alt="DouyinLiveHub 界面演示" width="880" />
+
+</div>
+
+> [!NOTE]
+> 所有截图与演示动画均基于脱敏 Mock 数据生成。画面中的主播昵称、观众昵称和礼物记录均为虚构，仅用于界面展示。
+
+---
+
+## 核心能力
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>24 小时多房间轮询</strong><br />
+      粘贴纯数字房间号、抖音号、<code>live.douyin.com</code> 链接或 App 分享文案自动识别。支持开播置顶、错峰启动间隔与随机抖动、单条归档恢复，以及首次部署新手检查清单与指引。
+    </td>
+    <td width="50%" valign="top">
+      <strong>DIY 盲盒拆解与防重计账</strong><br />
+      内置 1,882 条官方礼物 ID 目录拆解 DIY 礼盒，结合 BUFF 等级价格表处理进阶礼物定价。跳过 <code>WebcastBindingGiftMessage</code> 连击特效包记账，并通过 <code>trace_id</code>（缺失时回退至 <code>msg_id</code>）防止重连重复入账。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>多 Cookie 池与自动故障转移</strong><br />
+      Web 端动态管理多条浏览器 Cookie，支持 <code>round_robin</code>、<code>least_loaded</code> 与 <code>failover</code> 三种分配策略、单条代理与 UA 覆盖、定时测活与失效冷却。凭据以 <code>0600</code> 权限保存于本地 <code>data/cookie_pool.json</code>，不进入 Git。
+    </td>
+    <td width="50%" valign="top">
+      <strong>实时弹幕流与本地表情渲染</strong><br />
+      进入直播中房间先回填近 50 条记录再衔接 Socket.IO 推送，未开播时展示上一场收官消息与榜单。213 张官方基础表情以本地 WebP 文件随仓库分发，自定义表情与动态贴纸按消息链接加载。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>多维度 ECharts 看板与用户卡片</strong><br />
+      覆盖近 7 天至自定义日期范围，支持 URL 深链直达（<code>?live_id=...&amp;range=...&amp;session_id=...</code>）。场均收入与场均点赞分别剔除各自零值场次，场均时长按含开播时间的场次计算。350 毫秒防抖搜索支持空白昵称与抖音号，点击观众可切换当场与历史双维度档案。
+    </td>
+    <td width="50%" valign="top">
+      <strong>本地打包前端与 849 项自动化测试</strong><br />
+      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 33 个测试文件共 849 个 pytest 用例。
+    </td>
+  </tr>
+</table>
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/01-home.png"><img src="docs/screenshots/01-home.png" alt="监控控制台" width="100%" /></a>
+      <br /><sub><strong>监控控制台</strong> · 5 状态卡片筛选、开播置顶与快捷代理/Cookie 胶囊</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/02-room.png"><img src="docs/screenshots/02-room.png" alt="房间实时监控" width="100%" /></a>
+      <br /><sub><strong>房间实时流</strong> · 近期 50 条回填、表情等级渲染与贡献/点赞双榜</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/03-stats.png"><img src="docs/screenshots/03-stats.png" alt="多维度统计看板" width="100%" /></a>
+      <br /><sub><strong>数据统计看板</strong> · 4 项核心 KPI、ECharts 趋势图与榜单场次联动</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="docs/screenshots/05-user-modal.png"><img src="docs/screenshots/05-user-modal.png" alt="观众互动档案卡" width="100%" /></a>
+      <br /><sub><strong>观众用户卡片</strong> · 当场与历史双作用域切换及带时间戳明细</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>查看更多截图（350 毫秒模糊搜索下拉界面）</summary>
+<br />
+<p align="center">
+  <a href="docs/screenshots/04-search.png"><img src="docs/screenshots/04-search.png" alt="用户名检索激活" width="85%" /></a>
+  <br /><sub>在统计页或房间页输入昵称、ID、抖音号或空格（空白昵称），350 毫秒自动列出命中候选</sub>
+</p>
+</details>
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    DY["抖音直播 WebSocket"] --> CRAWL["crawler/<br/>签名生成 · 状态探测 · 重连"]
+    POOL["services/cookie_pool.py<br/>多 Cookie 池 · 测活 · 故障转移"] --> CRAWL
+    CRAWL --> PROTO["protobuf/<br/>betterproto 帧解码"]
+    PROTO --> HANDLER["ws_handlers/<br/>1,882 礼物拆盒 · trace_id 去重"]
+    HANDLER --> DB[("MySQL 8<br/>7 张业务表")]
+    HANDLER --> SIO["Flask-SocketIO<br/>实时事件广播"]
+    SCHED["services/scheduler_service.py<br/>失败重启 · 快照 · 数据清理"] --> DB
+    DB --> HTTP["app.py & api/rooms.py<br/>HTTP 查询与配置接口"]
+    SIO --> UI["Web 控制台<br/>Vue · Tailwind · ECharts · 213 本地表情"]
+    HTTP --> UI
+```
+
+<details>
+<summary>展开查看核心模块与 7 张 MySQL 数据表</summary>
+
+| 层级 | 核心文件 | 职责 |
+| :--- | :--- | :--- |
+| 抓取与协议层 | `crawler/`、`protobuf/` | WebSocket 连接、`mini_racer` JS 签名生成、房间状态探测、`betterproto` 二进制帧解码 |
+| 业务与调度层 | `ws_handlers/`、`services/room_manager.py`、`services/cookie_pool.py`、`services/cookie_health.py`、`services/data_service.py`、`services/scheduler_service.py` | 弹幕与礼物路由、DIY 盲盒与防重计账、多房间生命周期、多 Cookie 池与测活、SQLAlchemy 读写、定时快照与清理 |
+| Web 与接口层 | `app.py`、`api/rooms.py` | Flask HTTP API、Socket.IO 实时推送、`/login` 鉴权、代理与 Cookie 在线配置 |
+| 本地打包前端层 | `templates/`、`static/`、`static/vendor/`、`data/emoji_img/` | Vue 响应式页面、裁剪版 Tailwind CSS、ECharts 图表、213 张本地 WebP 基础表情、Gzip 与缓存头 |
+| 数据持久层 | `models/database.py` | MySQL 8 共 7 张表：`live_rooms`、`live_sessions`、`chat_messages`、`gift_messages`、`room_stats`、`user_contributions`、`system_events` |
+
+</details>
+
+---
 
 ## 与上游命令行脚本的定位差异
 
@@ -17,61 +154,22 @@ DouyinLiveHub 是一个用于个人学习研究与自托管的抖音直播公开
 
 | 维度 | DouyinLiveHub | saermart/DouyinLiveWebFetcher |
 | :--- | :--- | :--- |
-| 多房间与自动开播监控 | 支持多房间 24 小时轮询，开播自动连接，带错峰轮询与随机抖动 | 面向单房间手动运行 |
+| 多房间与自动开播监控 | 多房间 24 小时轮询，开播自动连接，带错峰轮询与随机抖动 | 面向单房间手动运行 |
 | 数据持久化与回溯 | MySQL 8 落库 7 张业务表，支持按场次、时段与用户检索历史 | 默认终端打印，需自行实现存储与查询 |
-| Web 控制台与图表 | 内置控制台、实时房间页、ECharts 统计看板与用户卡片，核心前端库本地打包 | 无图形界面 |
+| Web 控制台与图表 | 控制台、实时房间页、ECharts 统计看板与用户卡片，核心前端库本地打包 | 无图形界面 |
 | Cookie 管理与容灾 | Web 端多 Cookie 池，支持顺序轮询、最少负载、主备切换与自动冷却故障转移 | 默认使用游客 `ttwid` Cookie |
 | 礼物拆盒与去重 | 内置 1,882 条礼物目录拆解 DIY 盲盒，支持 BUFF 进阶定价与 `trace_id` 重连去重 | 仅读取原始单包字段 |
 | 弹幕渲染 | 支持官方表情、富文本与贴纸渲染，内置 213 张本地 WebP 基础表情图标 | 纯文本输出 |
 | 部署与安全 | Docker Compose 启动，支持账号密码登录保护与 HTTP/SOCKS5 代理热配置 | 本地 Python 环境手动运行 |
 
-## 功能说明
-
-### 1. 监控控制台与多房间管理
-
-![监控控制台](docs/screenshots/01-home.png)
-
-- **状态卡片筛选与开播置顶**。顶部 5 张统计卡分别对应主页房间、直播监控中、等待开播、已停止或异常、已归档，点击可直接筛选。开播中的房间自动置顶，并显示在线人数与本场收益。
-- **灵活添加房间**。支持直接输入纯数字房间号、抖音号，或粘贴 `live.douyin.com` 链接与 App 分享文案。系统自动提取房间标识，并按错峰启动间隔与随机抖动轮询开播状态。
-- **首次部署引导与归档管理**。新部署用户首次打开首页会看到配置检查清单与交互指引。房间支持单条归档、随时恢复和二次确认永久删除。
-
-### 2. 房间实时流、弹幕表情与礼物计账
-
-![房间详情](docs/screenshots/02-room.png)
-
-- **冷启动回填与未开播预览**。进入直播中的房间时，页面先回填近期 50 条弹幕与礼物，再衔接 Socket.IO 实时推送。主播未开播时自动展示上一场收官消息、贡献榜与累计点赞榜，开播后自动切换为实时流。
-- **弹幕表情与等级渲染**。支持官方表情、富文本与贴纸渲染。213 张官方基础表情图标以本地 WebP 文件随仓库分发，自定义表情与动态贴纸按直播消息中的链接加载。
-- **DIY 盲盒拆解与防重计账**。内置 1,882 条官方礼物 ID 目录用于解析 DIY 盲盒内含礼物，结合新版 Protobuf BUFF 等级价格表处理进阶超跑等特殊礼物定价。系统将 `WebcastBindingGiftMessage` 连击特效包仅作脱敏诊断采样而不计入金额，并通过 `trace_id`（缺失时回退至 `msg_id` 持久化键）防止断线重连导致的重复入账。
-
-### 3. 多维度数据统计看板
-
-![数据统计](docs/screenshots/03-stats.png)
-
-- **默认加载与 URL 深链**。打开页面自动加载全部房间近 7 天汇总，切换房间与时间范围无闪烁刷新。支持 `?live_id=...&range=...&session_id=...` URL 参数直达指定视图。
-- **时间维度与指标口径**。覆盖近 7 天、近 30 天、按月、按年、总榜和自定义日期范围。页面展示 4 项核心 KPI 与场均数据。场均收入和场均点赞的分母分别剔除各自为零值的场次，场均时长按包含开播时间的场次计算。
-- **联动图表与榜单**。ECharts 趋势图支持在收入、礼物、点赞、峰值观看之间切换，下方贡献榜、点赞榜和场次明细同步更新。
-
-### 4. 跨房间用户检索与双维度用户卡片
-
-![用户搜索](docs/screenshots/04-search.png)
-
-![用户卡片](docs/screenshots/05-user-modal.png)
-
-- **防抖模糊检索**。在统计页或房间页输入昵称、ID 或抖音号，约 350 毫秒自动触发检索，同时支持输入空格查找空白昵称用户。
-- **当场与历史双作用域**。点击消息流、榜单或搜索结果中的任意观众，可弹出用户卡片查看等级、粉丝团、汇总指标和带时间戳的完整发言与送礼明细，并在当前直播场次与历史累计记录之间切换。
-
-### 5. 多 Cookie 池、代理与数据运维
-
-- **多 Cookie 池与自动故障转移**。可在 Web 端动态维护多条浏览器 Cookie，支持 `round_robin`（顺序轮询）、`least_loaded`（最少负载）和 `failover`（主备切换）三种分配策略，支持单条代理与 UA 覆盖、定时测活、失效冷却和房间自动切流。凭据以 `0600` 权限保存在本地 `data/cookie_pool.json` 且不进入 Git 仓库。
-- **登录保护与代理热配置**。配置 `AUTH_USERNAME` 与 `AUTH_PASSWORD` 后自动启用 `/login` 登录鉴权。支持 HTTP 与 SOCKS5 代理在线修改。
-- **自定义礼物单价与脱敏采样**。通过 `GIFT_PRICE_OVERRIDES` 传入 JSON 映射即可按名称覆盖特殊礼物单价。开启 `GIFT_PACKET_SAMPLING_ENABLED` 后，可将未知或异常礼物报文的脱敏结构写入 `logs/gift_packet_samples.jsonl` 便于排查。
-- **数据保留与备份**。支持在 Web 控制台或环境变量中设置 `DATA_RETENTION_DAYS`（默认 `90` 天，设为 `0` 表示永久保留）。自动清理会分批删除超过保留期的历史弹幕（`chat_messages`）、礼物明细（`gift_messages`）、统计快照（`room_stats`）与系统事件（`system_events`），同时跳过正在直播中的活动场次。仓库另附 `scripts/backup_db.sh` 用于数据库备份。
+---
 
 ## 快速开始
 
-### 方式一：Docker Compose（推荐）
+### 推荐方式：Docker Compose
 
-执行以下命令前，请先编辑 `.env`，替换默认占位凭据（`SECRET_KEY`、`AUTH_USERNAME`、`AUTH_PASSWORD` 与 MySQL 密码），再启动容器。默认 `docker-compose.yml` 会将应用端口 `7654` 暴露到宿主机全部网卡。
+> [!IMPORTANT]
+> 执行 `docker compose up` 前请务必编辑 `.env`，替换默认占位凭据（`SECRET_KEY`、`AUTH_USERNAME`、`AUTH_PASSWORD` 与 MySQL 密码）。默认 `docker-compose.yml` 会将应用端口 `7654` 暴露到宿主机全部网卡。
 
 ```bash
 git clone https://github.com/lln556/DouyinLiveHub.git
@@ -81,9 +179,13 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-容器就绪后，在浏览器打开 `http://localhost:7654`。配置登录账号与密码后，首次访问会自动跳转至 `/login`。
+容器健康启动后打开 `http://localhost:7654`。配置登录账号与密码后，首次访问会自动跳转至 `/login`。
 
-最小关键环境变量如下，完整说明见 [`.env.example`](.env.example)。
+> [!TIP]
+> 自 2026 年 5 月起，游客身份连接直播间可能不会下发礼物消息。如需完整记录礼物，可在 Web 控制台顶部 **Cookie 设置** 中填入浏览器 Cookie，多房间场景建议使用内置多 Cookie 池。
+
+<details>
+<summary>展开查看最小 .env 关键项（完整配置见 .env.example）</summary>
 
 ```env
 APP_PORT=7654
@@ -96,9 +198,14 @@ MYSQL_PASSWORD=replace-with-db-password
 DOUYIN_COOKIE=
 ```
 
-### 方式二：本地 uv 运行
+完整环境变量说明见 [`.env.example`](.env.example)。
 
-本地运行前，请先准备好 Python 3.11 及以上版本、`uv` 包管理器和可访问的 MySQL 8 实例，并修改 `.env` 中的 `DATABASE_URL` 与登录凭据。
+</details>
+
+<details>
+<summary>备选方式：本地 uv 环境运行（Python 3.11+ / MySQL 8）</summary>
+
+本地运行前，请先准备好 Python 3.11 及以上版本、`uv` 包管理器和可访问的 MySQL 8 实例，并修改 `.env` 中的 `DATABASE_URL`、`SECRET_KEY` 与登录凭据。
 
 ```bash
 git clone https://github.com/lln556/DouyinLiveHub.git
@@ -110,21 +217,21 @@ cp .env.example .env
 ./scripts/run.sh
 ```
 
-## 架构与测试
+</details>
 
-核心代码分为四个层次。
+---
 
-- **抓取与协议层**。`crawler/` 负责 WebSocket 连接、JS 签名生成（`mini_racer`）和房间状态探测，`protobuf/` 使用 `betterproto` 解析直播二进制消息。
-- **业务与调度层**。`ws_handlers/` 路由弹幕、礼物、点赞与统计消息，`services/` 管理多房间生命周期（`room_manager.py`）、多 Cookie 池（`cookie_pool.py`）、健康探测（`cookie_health.py`）、数据读写（`data_service.py`）和定时调度（`scheduler_service.py`）。
-- **Web 与数据层**。`app.py` 与 `api/rooms.py` 提供 Flask HTTP API 和 Socket.IO 实时推送，`models/database.py` 定义了 7 张 MySQL 8 数据表（`live_rooms`、`live_sessions`、`chat_messages`、`gift_messages`、`room_stats`、`user_contributions`、`system_events`）。
-- **本地打包前端层**。`templates/` 与 `static/` 使用 Vue、裁剪版 Tailwind CSS、ECharts 和 Socket.IO 客户端。核心前端依赖均打包在 `static/vendor/`，配合 Gzip 与缓存头提供服务。
+## 测试与质量保证
 
-项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试。在当前版本中，测试套件涵盖 33 个测试文件、849 个测试用例。
+项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **33 个测试文件、849 个 pytest 用例**。
 
-运行测试前请先确认以下前置条件。
+> [!CAUTION]
+> `tests/.env.test` 默认连接 `localhost:3307` 上的独立测试库 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 7 张业务表，切勿将其指向包含真实数据的数据库。
 
-- **独立测试库**。`tests/.env.test` 默认连接 `localhost:3307` 上的 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 7 张业务表，切勿将其指向包含真实记录的数据库。
-- **浏览器 E2E 环境**。运行 `./scripts/test.sh e2e` 或默认全量测试前，需先安装 Playwright Chromium 并启动待测应用实例，详细说明见 [`docs/playwright-harness-design.md`](docs/playwright-harness-design.md)。
+<details>
+<summary>展开查看分层测试命令与 E2E 前置要求</summary>
+
+运行 `./scripts/test.sh e2e` 或默认全量测试前，需先安装 Playwright Chromium 并启动待测应用实例，详见 [`docs/playwright-harness-design.md`](docs/playwright-harness-design.md)。
 
 ```bash
 # 运行单元测试（不依赖浏览器）
@@ -143,19 +250,41 @@ cp .env.example .env
 uv run pytest --collect-only -q tests/
 ```
 
+</details>
+
+---
+
 ## 常见问题
 
-**为什么能收到弹幕，但收不到礼物推送？**
+<details>
+<summary>为什么能收到弹幕，但收不到礼物推送？</summary>
+
 自 2026 年 5 月起，游客身份连接直播间可能不会下发礼物消息。登录 `https://live.douyin.com/` 获取浏览器请求头中的 Cookie，通过 Web 控制台顶部的 Cookie 设置填入即可。如果同时监控多个房间，建议在 Cookie 池中配置多条凭据并启用轮换与自动故障转移。
 
-**遇到平台新出的特殊皮肤或盲盒礼物，价格统计不准确怎么办？**
+</details>
+
+<details>
+<summary>遇到平台新出的特殊皮肤或盲盒礼物，价格统计不准确怎么办？</summary>
+
 在 `.env` 中配置 `GIFT_PRICE_OVERRIDES`，传入 JSON 格式的礼物名称与钻石单价映射，例如 `GIFT_PRICE_OVERRIDES={"新礼物名称": 999}`。同时可保持 `GIFT_PACKET_SAMPLING_ENABLED=True`，在 `logs/gift_packet_samples.jsonl` 查看脱敏后的报文结构用于排查。
 
-**Docker 容器里如何访问宿主机上的代理？**
+</details>
+
+<details>
+<summary>Docker 容器里如何访问宿主机上的代理？</summary>
+
 在 `.env` 或 Web 代理设置中将代理主机设为 `host.docker.internal`，并在宿主机代理工具中允许局域网或容器网段连接。`docker-compose.yml` 已默认注入 `host.docker.internal:host-gateway` 映射。
 
-**如何控制历史数据占用空间？**
-环境变量 `DATA_RETENTION_DAYS` 默认值为 `90` 天，可在 Web 控制台直接调整。自动清理覆盖超期的历史弹幕、礼物明细、统计快照与系统事件（跳过活动场次）。将该值设为 `0` 会禁用自动清理并永久保留本地历史记录。
+</details>
+
+<details>
+<summary>如何控制历史数据占用空间或定期备份？</summary>
+
+环境变量 `DATA_RETENTION_DAYS` 默认值为 `90` 天，可在 Web 控制台直接调整。自动清理分批删除超过保留期的历史弹幕（`chat_messages`）、礼物明细（`gift_messages`）、统计快照（`room_stats`）与系统事件（`system_events`），其中弹幕与礼物清理会跳过正在直播中的活动场次。将该值设为 `0` 会禁用自动清理并永久保留本地历史记录。仓库另附 `scripts/backup_db.sh` 用于数据库备份。
+
+</details>
+
+---
 
 ## 免责声明
 
@@ -170,9 +299,14 @@ uv run pytest --collect-only -q tests/
 
 如本项目内容涉及侵权或其他权益问题，请通过 Issue 联系维护者，确认后会在合理时间内处理。
 
+---
+
 ## 致谢与许可
 
 - 本项目基于 [saermart/DouyinLiveWebFetcher](https://github.com/saermart/DouyinLiveWebFetcher) 二次开发，采用 [GNU Affero General Public License v3.0](LICENSE) 开源许可。
 - 内置官方礼物 ID 注册表种子参考了 MIT 许可的 `opedium/Barra` 项目与公开礼物列表结构。
 
-如果这个项目对你的学习或个人复盘有帮助，欢迎在右上角点一个 Star 支持。
+<div align="center">
+  <br />
+  <sub>如果这个项目对你的学习或个人复盘有帮助，欢迎在右上角点一个 Star 支持。</sub>
+</div>

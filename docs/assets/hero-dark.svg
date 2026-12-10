@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" fill="none">
+  <defs>
+    <linearGradient id="bg-dark" x1="0" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0E14"/>
+      <stop offset="55%" stop-color="#111622"/>
+      <stop offset="100%" stop-color="#0E121B"/>
+    </linearGradient>
+    <radialGradient id="glow-rose" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(1060 72) rotate(135) scale(300 220)">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-amber" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(880 285) rotate(180) scale(340 190)">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid-dark" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94A3B8" stroke-opacity="0.07" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="icon-bg" x1="0" y1="0" x2="0" y2="88" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#252B38"/>
+      <stop offset="100%" stop-color="#121620"/>
+    </linearGradient>
+    <linearGradient id="bar-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#B45309" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="card-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A202E" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#121620" stop-opacity="0.92"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base Canvas -->
+  <rect width="1280" height="320" rx="20" fill="url(#bg-dark)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#grid-dark)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#glow-rose)"/>
+  <rect width="1280" height="320" rx="20" fill="url(#glow-amber)"/>
+  <rect x="0.75" y="0.75" width="1278.5" height="318.5" rx="19.25" stroke="#FFFFFF" stroke-opacity="0.1" stroke-width="1.5"/>
+
+  <!-- Left Brand Block -->
+  <g transform="translate(68, 66)">
+    <!-- Studio Icon -->
+    <g>
+      <rect width="84" height="84" rx="20" fill="url(#icon-bg)"/>
+      <rect x="1" y="1" width="82" height="82" rx="19" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="1.5"/>
+      <rect x="18" y="39" width="10.5" height="26.5" rx="5.25" fill="#94A3B8"/>
+      <rect x="35.5" y="21" width="10.5" height="44.5" rx="5.25" fill="#FFFFFF"/>
+      <rect x="53" y="30" width="10.5" height="35.5" rx="5.25" fill="#E2E8F0"/>
+      <circle cx="63" cy="20" r="10" fill="#F43F5E" fill-opacity="0.24"/>
+      <circle cx="63" cy="20" r="6.2" fill="#F43F5E"/>
+    </g>
+
+    <!-- Title & Subtitle -->
+    <text x="108" y="42" fill="#F8FAFC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="44" font-weight="800" letter-spacing="-0.8">DouyinLiveHub</text>
+    <text x="108" y="74" fill="#94A3B8" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500">Self-Hosted Douyin Live Danmaku &amp; Interaction Archive</text>
+
+    <!-- Secondary Description -->
+    <text x="2" y="128" fill="#CBD5E1" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="16" font-weight="400">Multi-room 24/7 polling · Multi-cookie pool · Gift box unpacking · ECharts analytics</text>
+
+    <!-- Pill Tags -->
+    <g transform="translate(0, 152)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" font-weight="600">
+      <rect x="0" y="0" width="114" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <circle cx="16" cy="15" r="4" fill="#F43F5E"/>
+      <text x="28" y="19.5" fill="#E2E8F0">WebSocket</text>
+
+      <rect x="126" y="0" width="106" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <circle cx="142" cy="15" r="4" fill="#F59E0B"/>
+      <text x="154" y="19.5" fill="#E2E8F0">Protobuf</text>
+
+      <rect x="244" y="0" width="150" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <circle cx="260" cy="15" r="4" fill="#38BDF8"/>
+      <text x="272" y="19.5" fill="#E2E8F0">Docker Compose</text>
+
+      <rect x="406" y="0" width="98" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+      <circle cx="422" cy="15" r="4" fill="#34D399"/>
+      <text x="434" y="19.5" fill="#E2E8F0">MySQL 8</text>
+    </g>
+  </g>
+
+  <!-- Right Stylized Live Telemetry Card -->
+  <g transform="translate(836, 46)">
+    <rect width="380" height="228" rx="16" fill="url(#card-bg)" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.2"/>
+
+    <!-- Window Top Bar -->
+    <circle cx="22" cy="22" r="4.5" fill="#475569"/>
+    <circle cx="38" cy="22" r="4.5" fill="#475569"/>
+    <circle cx="54" cy="22" r="4.5" fill="#475569"/>
+
+    <!-- Live Pill -->
+    <rect x="292" y="11" width="70" height="22" rx="11" fill="#F43F5E" fill-opacity="0.16" stroke="#F43F5E" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="307" cy="22" r="3.5" fill="#F43F5E"/>
+    <text x="317" y="26" fill="#FDA4AF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700">LIVE</text>
+
+    <line x1="16" y1="44" x2="364" y2="44" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1"/>
+
+    <!-- Mini KPI Row -->
+    <g transform="translate(20, 58)">
+      <rect width="106" height="48" rx="8" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.07"/>
+      <text x="12" y="20" fill="#64748B" font-family="system-ui, sans-serif" font-size="10.5">TESTS</text>
+      <text x="12" y="38" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, monospace" font-size="16" font-weight="700">849</text>
+
+      <rect x="117" width="106" height="48" rx="8" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.07"/>
+      <text x="129" y="20" fill="#64748B" font-family="system-ui, sans-serif" font-size="10.5">GIFT CATALOG</text>
+      <text x="129" y="38" fill="#F59E0B" font-family="ui-monospace, SFMono-Regular, monospace" font-size="16" font-weight="700">1,882</text>
+
+      <rect x="234" width="106" height="48" rx="8" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.07"/>
+      <text x="246" y="20" fill="#64748B" font-family="system-ui, sans-serif" font-size="10.5">LOCAL EMOJI</text>
+      <text x="246" y="38" fill="#38BDF8" font-family="ui-monospace, SFMono-Regular, monospace" font-size="16" font-weight="700">213</text>
+    </g>
+
+    <!-- Stylized Bar Chart + Stream Lines -->
+    <g transform="translate(20, 120)">
+      <!-- Left: Mini ECharts Amber Bars -->
+      <rect width="176" height="90" rx="10" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.07"/>
+      <line x1="14" y1="72" x2="162" y2="72" stroke="#334155" stroke-width="1"/>
+      <rect x="22" y="50" width="16" height="22" rx="3" fill="url(#bar-gold)"/>
+      <rect x="48" y="34" width="16" height="38" rx="3" fill="url(#bar-gold)"/>
+      <rect x="74" y="44" width="16" height="28" rx="3" fill="url(#bar-gold)"/>
+      <rect x="100" y="26" width="16" height="46" rx="3" fill="url(#bar-gold)"/>
+      <rect x="126" y="16" width="16" height="56" rx="3" fill="url(#bar-gold)"/>
+      <rect x="152" y="30" width="10" height="42" rx="3" fill="#F59E0B" fill-opacity="0.35"/>
+
+      <!-- Right: Mini Danmaku Feed -->
+      <g transform="translate(188, 0)">
+        <rect width="152" height="90" rx="10" fill="#0F172A" stroke="#FFFFFF" stroke-opacity="0.07"/>
+        <rect x="12" y="14" width="128" height="16" rx="4" fill="#F43F5E" fill-opacity="0.16"/>
+        <circle cx="22" cy="22" r="3" fill="#F43F5E"/>
+        <rect x="30" y="19.5" width="76" height="5" rx="2.5" fill="#FDA4AF" fill-opacity="0.8"/>
+
+        <rect x="12" y="37" width="128" height="16" rx="4" fill="#1E293B"/>
+        <circle cx="22" cy="45" r="3" fill="#38BDF8"/>
+        <rect x="30" y="42.5" width="92" height="5" rx="2.5" fill="#94A3B8" fill-opacity="0.75"/>
+
+        <rect x="12" y="60" width="128" height="16" rx="4" fill="#F59E0B" fill-opacity="0.14"/>
+        <circle cx="22" cy="68" r="3" fill="#F59E0B"/>
+        <rect x="30" y="65.5" width="68" height="5" rx="2.5" fill="#FCD34D" fill-opacity="0.8"/>
+      </g>
+    </g>
+  </g>
+</svg>
