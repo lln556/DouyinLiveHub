@@ -35,7 +35,7 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
 
 <br />
 
-<img src="docs/assets/demo-preview.gif" alt="DouyinLiveHub Demo Preview" width="880" />
+<img src="docs/assets/demo-preview.webp" alt="DouyinLiveHub Demo Preview" width="100%" />
 
 </div>
 

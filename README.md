@@ -35,7 +35,7 @@
 
 <br />
 
-<img src="docs/assets/demo-preview.gif" alt="DouyinLiveHub 界面演示" width="880" />
+<img src="docs/assets/demo-preview.webp" alt="DouyinLiveHub 界面演示" width="100%" />
 
 </div>
 
