@@ -223,6 +223,32 @@ COOKIE_POOL_STRATEGY = os.getenv('COOKIE_POOL_STRATEGY', 'round_robin')  # round
 COOKIE_POOL_AUTO_FAILOVER = _get_bool_env('COOKIE_POOL_AUTO_FAILOVER', True)
 COOKIE_POOL_COOLDOWN_SECONDS = int(os.getenv('COOKIE_POOL_COOLDOWN_SECONDS', '300'))
 
+def _get_csv_tuple_env(name: str, default: tuple) -> tuple:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    items = tuple(part.strip().lower().lstrip('.') for part in raw.split(',') if part.strip())
+    return items or default
+
+
+AVATAR_HISTORY_ENABLED = _get_bool_env('AVATAR_HISTORY_ENABLED', True)
+AVATAR_LOCAL_CACHE_ENABLED = _get_bool_env('AVATAR_LOCAL_CACHE_ENABLED', True)
+AVATAR_CACHE_DIR = os.getenv('AVATAR_CACHE_DIR', '').strip() or str(BASE_DIR / 'data' / 'avatars')
+_raw_avatar_cache_max_bytes = os.getenv('AVATAR_CACHE_MAX_BYTES', '').strip()
+AVATAR_CACHE_MAX_BYTES = int(_raw_avatar_cache_max_bytes) if _raw_avatar_cache_max_bytes else (2 * 1024 * 1024)
+AVATAR_ALLOWED_HOSTS = _get_csv_tuple_env(
+    'AVATAR_ALLOWED_HOSTS',
+    (
+        'douyinpic.com',
+        'byteimg.com',
+        'bytedance.com',
+        'ibytedapm.com',
+        'snssdk.com',
+        'toutiaoimg.com',
+        'pstatp.com',
+    ),
+)
+
 # WebSocket配置
 WS_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
 WS_HOST = "https://www.douyin.com/"

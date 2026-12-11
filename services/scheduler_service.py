@@ -135,10 +135,14 @@ class SchedulerService:
                     result.get('chat_messages_deleted', 0) +
                     result.get('gift_messages_deleted', 0) +
                     result.get('stats_deleted', 0) +
-                    result.get('events_deleted', 0)
+                    result.get('events_deleted', 0) +
+                    result.get('avatar_history_deleted', 0)
                 )
-                if total_deleted > 0:
-                    logger.info(f"定时任务: 清理了 {total_deleted} 条旧数据")
+                avatar_files_deleted = result.get('avatar_files_deleted', 0)
+                if total_deleted > 0 or avatar_files_deleted > 0:
+                    logger.info(
+                        f"定时任务: 清理了 {total_deleted} 条旧数据，删除 {avatar_files_deleted} 个过期头像缓存文件"
+                    )
         except Exception as e:
             logger.error(f"清理旧数据时出错: {e}")
 

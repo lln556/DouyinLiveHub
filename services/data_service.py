@@ -3,10 +3,11 @@
 封装所有数据库操作
 """
 from datetime import datetime, timedelta
+from pathlib import Path
 import re
 import unicodedata
 from typing import List, Optional, Dict, Any
-from sqlalchemy import create_engine, and_, or_, func, text, update, select, tuple_, event, inspect as sa_inspect
+from sqlalchemy import create_engine, and_, or_, func, text, update, select, tuple_, event, case, inspect as sa_inspect
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import make_url
@@ -14,7 +15,19 @@ from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 import config
-from models.database import Base, LiveRoom, ChatMessage, GiftMessage, RoomStats, UserContribution, SystemEvent, LiveSession, get_china_now, CHINA_TZ
+from models.database import (
+    Base, LiveRoom, ChatMessage, GiftMessage, RoomStats,
+    UserContribution, SystemEvent, LiveSession, UserAvatarHistory,
+    get_china_now, CHINA_TZ,
+)
+from services.avatar_history import (
+    FETCH_STATUS_CACHED,
+    FETCH_STATUS_FAILED,
+    VALID_FETCH_STATUSES,
+    is_safe_relative_avatar_path,
+    is_trackable_user_id,
+    resolve_avatar_url,
+)
 from utils.logger import get_logger
 
 logger = get_logger("data_service")
@@ -53,7 +66,8 @@ class DataService:
         :param database_url: 数据库连接URL
         """
         self.database_url = database_url or config.DATABASE_URL
-        pool_options = {} if make_url(self.database_url).get_backend_name() == 'sqlite' else {'pool_size': 15, 'max_overflow': 25}
+        is_sqlite = make_url(self.database_url).get_backend_name() == 'sqlite'
+        pool_options = {'connect_args': {'check_same_thread': False}} if is_sqlite else {'pool_size': 15, 'max_overflow': 25}
         self.engine = create_engine(
             self.database_url,
             echo=config.SQLALCHEMY_ECHO,
@@ -61,7 +75,7 @@ class DataService:
             pool_recycle=3600,
             **pool_options
         )
-        if make_url(self.database_url).get_backend_name() == 'sqlite':
+        if is_sqlite:
             event.listen(self.engine, 'connect', lambda dbapi_conn, _: dbapi_conn.create_function(
                 'is_blank_nickname', 1, lambda s: 1 if is_blank_nickname(s) else 0))
         self.SessionLocal = sessionmaker(
@@ -75,6 +89,7 @@ class DataService:
         """创建所有数据库表"""
         Base.metadata.create_all(bind=self.engine)
         self._ensure_chat_emoji_column()
+        self._ensure_avatar_observed_names_column()
 
     def _ensure_chat_emoji_column(self):
         """幂等补充 chat_messages.emoji_list 列，兼容已建表的测试库与生产库。"""
@@ -87,6 +102,17 @@ class DataService:
         col_type = 'JSON' if self.engine.dialect.name == 'sqlite' else 'JSON NULL'
         with self.engine.begin() as conn:
             conn.execute(text(f'ALTER TABLE chat_messages ADD COLUMN emoji_list {col_type}'))
+
+    def _ensure_avatar_observed_names_column(self):
+        inspector = sa_inspect(self.engine)
+        if 'user_avatar_history' not in inspector.get_table_names():
+            return
+        columns = {col['name'] for col in inspector.get_columns('user_avatar_history')}
+        if 'observed_names' in columns:
+            return
+        col_type = 'JSON' if self.engine.dialect.name == 'sqlite' else 'JSON NULL'
+        with self.engine.begin() as conn:
+            conn.execute(text(f'ALTER TABLE user_avatar_history ADD COLUMN observed_names {col_type}'))
 
     def drop_tables(self):
         """删除所有数据库表"""
@@ -674,6 +700,326 @@ class DataService:
             return session.query(UserContribution).filter(
                 UserContribution.live_id == live_id
             ).order_by(UserContribution.total_score.desc()).limit(limit).all()
+        finally:
+            session.close()
+
+    def record_user_avatar(
+        self,
+        user_id: str,
+        avatar_key: str,
+        source_url: str,
+        avatar_uri: Optional[str] = None,
+        observed_user_name: Optional[str] = None,
+        observed_at: Optional[datetime] = None,
+    ) -> Optional[UserAvatarHistory]:
+        """幂等原子写入用户历史头像，保留首次观测时间及已成功的本地缓存状态。"""
+        if not is_trackable_user_id(user_id) or not avatar_key or not source_url:
+            return None
+
+        session = self.get_session()
+        try:
+            raw_now = observed_at or get_china_now()
+            now = raw_now.replace(tzinfo=None) if getattr(raw_now, 'tzinfo', None) is not None else raw_now
+            uid = user_id.strip()[:50]
+            akey = avatar_key.strip()[:64]
+            surl = source_url.strip()[:500]
+            auri = avatar_uri.strip()[:255] if isinstance(avatar_uri, str) and avatar_uri.strip() else None
+            oname = (
+                observed_user_name[:100]
+                if isinstance(observed_user_name, str) and not is_blank_nickname(observed_user_name)
+                else None
+            )
+
+            values = dict(
+                user_id=uid,
+                avatar_key=akey,
+                avatar_uri=auri,
+                source_url=surl,
+                local_path=None,
+                fetch_status='pending',
+                observed_user_name=oname,
+                observed_names=[oname] if oname else [],
+                seen_count=1,
+                first_seen_at=now,
+                last_seen_at=now,
+            )
+            is_newer_or_equal = or_(
+                UserAvatarHistory.last_seen_at.is_(None),
+                UserAvatarHistory.last_seen_at <= now,
+            )
+            updates = {
+                'source_url': case((is_newer_or_equal, surl), else_=UserAvatarHistory.source_url),
+                'first_seen_at': case(
+                    (
+                        or_(UserAvatarHistory.first_seen_at.is_(None), UserAvatarHistory.first_seen_at > now),
+                        now,
+                    ),
+                    else_=UserAvatarHistory.first_seen_at,
+                ),
+                'seen_count': func.coalesce(UserAvatarHistory.seen_count, 0) + 1,
+            }
+            if auri is not None:
+                updates['avatar_uri'] = case(
+                    (or_(is_newer_or_equal, UserAvatarHistory.avatar_uri.is_(None)), auri),
+                    else_=UserAvatarHistory.avatar_uri,
+                )
+            if oname is not None:
+                updates['observed_user_name'] = case(
+                    (or_(is_newer_or_equal, UserAvatarHistory.observed_user_name.is_(None)), oname),
+                    else_=UserAvatarHistory.observed_user_name,
+                )
+            updates['last_seen_at'] = case((is_newer_or_equal, now), else_=UserAvatarHistory.last_seen_at)
+
+            insert = sqlite_insert if self.engine.dialect.name == 'sqlite' else mysql_insert
+            statement = insert(UserAvatarHistory).values(**values)
+            if self.engine.dialect.name == 'sqlite':
+                statement = statement.on_conflict_do_update(
+                    index_elements=['user_id', 'avatar_key'],
+                    set_=updates,
+                )
+            else:
+                statement = statement.on_duplicate_key_update(**updates)
+
+            session.execute(statement)
+            record = session.query(UserAvatarHistory).filter_by(user_id=uid, avatar_key=akey).one()
+            if oname is not None:
+                existing_names = [
+                    n for n in (record.observed_names if isinstance(record.observed_names, list) else [])
+                    if isinstance(n, str) and not is_blank_nickname(n)
+                ]
+                if record.observed_user_name and record.observed_user_name not in existing_names:
+                    existing_names.append(record.observed_user_name)
+                if oname not in existing_names:
+                    existing_names.append(oname)
+                    record.observed_names = existing_names[-20:]
+                elif record.observed_names != existing_names:
+                    record.observed_names = existing_names[-20:]
+            session.commit()
+            return record
+        except Exception:
+            session.rollback()
+            logger.error(f'记录用户历史头像失败: user_id={user_id}')
+            return None
+        finally:
+            session.close()
+
+    def mark_user_avatar_cache_result(
+        self,
+        user_id: str,
+        avatar_key: str,
+        local_path: Optional[str] = None,
+        fetch_status: str = FETCH_STATUS_CACHED,
+    ) -> bool:
+        """更新历史头像本地缓存状态；失败状态不会覆盖已成功缓存的记录。"""
+        if fetch_status not in VALID_FETCH_STATUSES or not is_trackable_user_id(user_id) or not avatar_key:
+            return False
+
+        session = self.get_session()
+        try:
+            uid = user_id.strip()[:50]
+            akey = avatar_key.strip()[:64]
+            conditions = [
+                UserAvatarHistory.user_id == uid,
+                UserAvatarHistory.avatar_key == akey,
+            ]
+            values: Dict[str, Any] = {'fetch_status': fetch_status}
+            if fetch_status == FETCH_STATUS_CACHED:
+                if not local_path:
+                    return False
+                values['local_path'] = local_path.strip()[:255]
+            elif fetch_status == FETCH_STATUS_FAILED:
+                conditions.append(UserAvatarHistory.fetch_status != FETCH_STATUS_CACHED)
+            elif local_path is not None:
+                values['local_path'] = local_path.strip()[:255]
+
+            result = session.execute(
+                update(UserAvatarHistory).where(and_(*conditions)).values(**values)
+            )
+            session.commit()
+            return result.rowcount > 0
+        except Exception:
+            session.rollback()
+            logger.error(f'更新用户头像缓存状态失败: user_id={user_id}')
+            return False
+        finally:
+            session.close()
+
+    @staticmethod
+    def _query_user_avatar_history(
+        session,
+        user_id: str,
+        limit: int = 30,
+        cache_dir: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        if not is_trackable_user_id(user_id):
+            return []
+        resolved_dir = Path(cache_dir if cache_dir is not None else config.AVATAR_CACHE_DIR)
+        rows = session.query(UserAvatarHistory).filter(
+            UserAvatarHistory.user_id == user_id.strip()
+        ).order_by(
+            UserAvatarHistory.last_seen_at.desc(),
+            UserAvatarHistory.id.desc(),
+        ).limit(limit).all()
+
+        items = []
+        for idx, row in enumerate(rows):
+            resolved_url, cached = resolve_avatar_url(row.local_path, row.source_url, resolved_dir)
+            items.append({
+                'avatar_key': row.avatar_key,
+                'url': resolved_url,
+                'fallback_url': row.source_url,
+                'cached': cached,
+                'observed_user_name': row.observed_user_name,
+                'seen_count': int(row.seen_count or 1),
+                'first_seen_at': row.first_seen_at.isoformat() if row.first_seen_at else None,
+                'last_seen_at': row.last_seen_at.isoformat() if row.last_seen_at else None,
+                'is_current': idx == 0,
+            })
+        return items
+
+    def get_user_avatar_history(
+        self,
+        user_id: str,
+        limit: int = 30,
+        cache_dir: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        """获取用户去重后的历史头像列表，按最近使用时间倒序排列。"""
+        if not is_trackable_user_id(user_id):
+            return []
+        session = self.get_session()
+        try:
+            return self._query_user_avatar_history(session, user_id, limit=limit, cache_dir=cache_dir)
+        finally:
+            session.close()
+
+    @staticmethod
+    def _query_user_former_names(
+        session,
+        user_id: str,
+        current_name: Optional[str] = None,
+        limit: int = 10,
+    ) -> List[str]:
+        if not is_trackable_user_id(user_id):
+            return []
+        uid = user_id.strip()
+        normalized_current = current_name.strip() if isinstance(current_name, str) else ''
+        latest_by_name: Dict[str, datetime] = {}
+
+        def _collect(rows):
+            for raw_name, raw_ts in rows:
+                if not isinstance(raw_name, str) or is_blank_nickname(raw_name):
+                    continue
+                clean = raw_name.strip()
+                if not clean or clean == normalized_current or raw_name == current_name:
+                    continue
+                ts = raw_ts.replace(tzinfo=None) if isinstance(raw_ts, datetime) else datetime.min
+                prev = latest_by_name.get(clean)
+                if prev is None or ts > prev:
+                    latest_by_name[clean] = ts
+
+        avatar_rows = session.query(
+            UserAvatarHistory.observed_user_name,
+            UserAvatarHistory.observed_names,
+            UserAvatarHistory.first_seen_at,
+            UserAvatarHistory.last_seen_at,
+        ).filter(
+            UserAvatarHistory.user_id == uid,
+        ).all()
+        for latest_name, extra_names, first_ts, last_ts in avatar_rows:
+            if isinstance(extra_names, list):
+                for name in extra_names:
+                    _collect([(name, first_ts or last_ts)])
+            if latest_name:
+                _collect([(latest_name, last_ts or first_ts)])
+        _collect(
+            session.query(
+                UserContribution.user_name,
+                func.max(UserContribution.updated_at),
+            ).filter(
+                UserContribution.user_id == uid,
+            ).group_by(UserContribution.user_name).all()
+        )
+        _collect(
+            session.query(
+                ChatMessage.user_name,
+                func.max(ChatMessage.created_at),
+            ).filter(
+                ChatMessage.user_id == uid,
+            ).group_by(ChatMessage.user_name).all()
+        )
+        _collect(
+            session.query(
+                GiftMessage.user_name,
+                func.max(GiftMessage.created_at),
+            ).filter(
+                GiftMessage.user_id == uid,
+            ).group_by(GiftMessage.user_name).all()
+        )
+
+        ordered = sorted(
+            latest_by_name.items(),
+            key=lambda item: (item[1], item[0]),
+            reverse=True,
+        )
+        return [name for name, _ in ordered[:limit]]
+
+    @staticmethod
+    def _resolve_latest_user_name(session, user_id: str) -> Optional[str]:
+        if not is_trackable_user_id(user_id):
+            return None
+        uid = user_id.strip()
+        candidates = []
+
+        def _push(raw_name, raw_ts, priority: int):
+            if not isinstance(raw_name, str) or is_blank_nickname(raw_name):
+                return
+            ts = raw_ts.replace(tzinfo=None) if isinstance(raw_ts, datetime) else datetime.min
+            candidates.append((ts, priority, raw_name))
+
+        latest_chat_any = session.query(ChatMessage.user_name, ChatMessage.created_at).filter(
+            ChatMessage.user_id == uid,
+        ).order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).first()
+        if latest_chat_any:
+            _push(latest_chat_any[0], latest_chat_any[1], 3)
+
+        latest_gift_any = session.query(GiftMessage.user_name, GiftMessage.created_at).filter(
+            GiftMessage.user_id == uid,
+        ).order_by(GiftMessage.created_at.desc(), GiftMessage.id.desc()).first()
+        if latest_gift_any:
+            _push(latest_gift_any[0], latest_gift_any[1], 3)
+
+        latest_avatar_any = session.query(
+            UserAvatarHistory.observed_user_name, UserAvatarHistory.last_seen_at
+        ).filter(
+            UserAvatarHistory.user_id == uid,
+            UserAvatarHistory.observed_user_name.isnot(None),
+        ).order_by(UserAvatarHistory.last_seen_at.desc(), UserAvatarHistory.id.desc()).first()
+        if latest_avatar_any:
+            _push(latest_avatar_any[0], latest_avatar_any[1], 2)
+
+        latest_contrib_any = session.query(UserContribution.user_name, UserContribution.updated_at).filter(
+            UserContribution.user_id == uid,
+        ).order_by(UserContribution.updated_at.desc(), UserContribution.id.desc()).first()
+        if latest_contrib_any:
+            _push(latest_contrib_any[0], latest_contrib_any[1], 1)
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return candidates[0][2]
+
+    def get_user_former_names(
+        self,
+        user_id: str,
+        current_name: Optional[str] = None,
+        limit: int = 10,
+    ) -> List[str]:
+        """聚合用户在头像历史、弹幕与礼物中出现过的非空曾用名（不含当前昵称）。"""
+        if not is_trackable_user_id(user_id):
+            return []
+        session = self.get_session()
+        try:
+            return self._query_user_former_names(session, user_id, current_name=current_name, limit=limit)
         finally:
             session.close()
 
@@ -1287,12 +1633,13 @@ class DataService:
 
     # ==================== 数据清理 ====================
 
-    def cleanup_old_data(self, retention_days: int = None) -> Dict[str, int]:
-        """Commit bounded batches and retain messages belonging to active sessions."""
+    def cleanup_old_data(self, retention_days: int = None, avatar_cache_dir: Optional[Path] = None) -> Dict[str, int]:
+        """Commit bounded batches, retain active-session messages, and prune unreferenced expired avatar caches."""
         retention_days = config.DATA_RETENTION_DAYS if retention_days is None else retention_days
         if retention_days == 0:
             return {'message': '数据保留设置为永久保留，不清理'}
         cutoff_date = get_china_now() - timedelta(days=retention_days)
+        cutoff_naive = cutoff_date.replace(tzinfo=None)
         session = self.get_session()
         try:
             result = {'cutoff_date': cutoff_date.isoformat()}
@@ -1314,6 +1661,76 @@ class DataService:
                     deleted += session.query(model).filter(model.id.in_(ids), *conditions).delete(synchronize_session=False)
                     session.commit()
                 result[key] = deleted
+
+            avatar_deleted = 0
+            avatar_files_deleted = 0
+            candidate_files: Dict[str, str] = {}
+            while True:
+                expired_rows = session.query(
+                    UserAvatarHistory.id,
+                    UserAvatarHistory.avatar_key,
+                    UserAvatarHistory.local_path,
+                ).filter(
+                    UserAvatarHistory.last_seen_at < cutoff_naive
+                ).order_by(UserAvatarHistory.id).limit(10000).all()
+                if not expired_rows:
+                    break
+                ids = [row[0] for row in expired_rows]
+                avatar_deleted += session.query(UserAvatarHistory).filter(
+                    UserAvatarHistory.id.in_(ids),
+                    UserAvatarHistory.last_seen_at < cutoff_naive,
+                ).delete(synchronize_session=False)
+                session.commit()
+                for _, avatar_key, local_path in expired_rows:
+                    if local_path:
+                        candidate_files[local_path] = avatar_key
+            result['avatar_history_deleted'] = avatar_deleted
+
+            if candidate_files:
+                cache_root = Path(
+                    avatar_cache_dir if avatar_cache_dir is not None else config.AVATAR_CACHE_DIR
+                ).resolve()
+                still_referenced_paths = set()
+                still_referenced_keys = set()
+                paths_list = list(candidate_files.keys())
+                keys_list = list(set(candidate_files.values()))
+                for idx in range(0, len(paths_list), 1000):
+                    chunk = paths_list[idx:idx + 1000]
+                    still_referenced_paths.update(
+                        row[0] for row in session.query(UserAvatarHistory.local_path).filter(
+                            UserAvatarHistory.local_path.in_(chunk)
+                        ).distinct().all()
+                        if row[0]
+                    )
+                for idx in range(0, len(keys_list), 1000):
+                    chunk = keys_list[idx:idx + 1000]
+                    still_referenced_keys.update(
+                        row[0] for row in session.query(UserAvatarHistory.avatar_key).filter(
+                            UserAvatarHistory.avatar_key.in_(chunk)
+                        ).distinct().all()
+                        if row[0]
+                    )
+                for rel_path, avatar_key in candidate_files.items():
+                    if rel_path in still_referenced_paths or avatar_key in still_referenced_keys:
+                        continue
+                    if not is_safe_relative_avatar_path(rel_path):
+                        continue
+                    try:
+                        raw_target = cache_root / rel_path
+                        if raw_target.is_symlink():
+                            continue
+                        target = raw_target.resolve()
+                        if target != cache_root and target.is_relative_to(cache_root) and target.is_file():
+                            target.unlink()
+                            avatar_files_deleted += 1
+                            try:
+                                if target.parent != cache_root and target.parent.is_relative_to(cache_root):
+                                    target.parent.rmdir()
+                            except OSError:
+                                pass
+                    except (OSError, ValueError):
+                        continue
+            result['avatar_files_deleted'] = avatar_files_deleted
             return result
         except Exception:
             session.rollback()
@@ -2009,11 +2426,28 @@ class DataService:
                 or (user_contrib.anchor_name if user_contrib and user_contrib.anchor_name else None)
             )
 
+            effective_user_id = resolved_user_id or user_id or ''
+            avatar_history = []
+            avatar_fallback = None
+            former_names = []
+            if is_trackable_user_id(effective_user_id):
+                latest_global_name = self._resolve_latest_user_name(session, effective_user_id)
+                if latest_global_name:
+                    display_name = latest_global_name
+                avatar_history = self._query_user_avatar_history(session, effective_user_id, limit=30)
+                if avatar_history:
+                    user_avatar = avatar_history[0]['url']
+                    avatar_fallback = avatar_history[0]['fallback_url']
+                former_names = self._query_user_former_names(session, effective_user_id, display_name, limit=10)
+
             user_info = {
-                'user_id': resolved_user_id or user_id or '',
+                'user_id': effective_user_id,
                 'display_id': user_contrib.display_id if user_contrib else None,
                 'nickname': display_name,
                 'avatar': user_avatar,
+                'avatar_fallback': avatar_fallback,
+                'avatar_history': avatar_history,
+                'former_names': former_names,
                 'level': max_level,
                 'gender': user_contrib.gender if user_contrib else None,
                 'follower_count': user_contrib.follower_count if user_contrib else None,

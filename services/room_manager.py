@@ -752,6 +752,28 @@ class MonitoredRoom:
             display_id=display_id,
         )
 
+    def observe_user_avatar(
+        self,
+        user_id: str,
+        user_name: str = None,
+        user_avatar: str = None,
+        user_avatar_uri: str = None,
+    ):
+        if not user_avatar:
+            return
+        avatar_history = getattr(self.manager, 'avatar_history_service', None)
+        if avatar_history is None:
+            return
+        try:
+            avatar_history.observe(
+                user_id=user_id,
+                source_url=user_avatar,
+                avatar_uri=user_avatar_uri,
+                user_name=user_name,
+            )
+        except Exception as e:
+            logger.warning(f"记录用户历史头像失败（已忽略）: user_id={user_id}, error={e}")
+
     def get_contribution_rank(self, limit: int = 100) -> list:
         """获取贡献排行榜（只显示送过礼物的用户）"""
         with self.data_lock:
@@ -814,16 +836,25 @@ class MonitoredRoom:
 class RoomManager:
     """管理所有监控房间的生命周期"""
 
-    def __init__(self, data_service: DataService, socketio=None, cookie_pool=None):
+    def __init__(self, data_service: DataService, socketio=None, cookie_pool=None,
+                 avatar_history_service=None):
         """
         初始化房间管理器
         :param data_service: 数据服务实例
         :param socketio: Socket.IO实例
         :param cookie_pool: 可选多 Cookie 池服务实例
+        :param avatar_history_service: 可选用户历史头像存档服务
         """
         self.data_service = data_service
         self.socketio = socketio
         self.cookie_pool = cookie_pool
+        if avatar_history_service is not None:
+            self.avatar_history_service = avatar_history_service
+        elif config.AVATAR_HISTORY_ENABLED:
+            from services.avatar_history import AvatarHistoryService
+            self.avatar_history_service = AvatarHistoryService(data_service)
+        else:
+            self.avatar_history_service = None
         self.active_rooms: Dict[str, MonitoredRoom] = {}  # live_id -> MonitoredRoom
         self.lock = threading.Lock()
 
@@ -1215,6 +1246,13 @@ class RoomManager:
             thread = monitored_room.thread
             if thread and thread is not threading.current_thread():
                 thread.join(timeout=3)
+
+        avatar_history = getattr(self, 'avatar_history_service', None)
+        if avatar_history is not None:
+            try:
+                avatar_history.close(timeout=5.0)
+            except Exception as e:
+                logger.error(f"关闭用户历史头像服务时出错: {e}")
 
         logger.info("所有监控房间已关闭")
 

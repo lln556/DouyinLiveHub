@@ -26,6 +26,7 @@ from protobuf.douyin import (
     Response,
     RoomUserSeqMessage,
 )
+from services.avatar_history import extract_avatar_from_proto
 from utils.emoji_helper import extract_chat_content_and_emojis, extract_emoji_chat_message
 from utils.logger import get_logger
 from utils.gift_packet_sampler import gift_packet_sampler
@@ -267,10 +268,13 @@ class WebDouyinLiveFetcher:
             short_id = getattr(message_user, 'short_id', 0) or 0
             if short_id and str(short_id) != '0':
                 raw_display_id = str(short_id)
+        avatar_obs = extract_avatar_from_proto(message_user)
         return {
             'user': user,
             'user_id': user_id,
             'display_id': raw_display_id or None,
+            'avatar': avatar_obs.source_url if avatar_obs else None,
+            'avatar_uri': avatar_obs.avatar_uri if avatar_obs else None,
             'user_level': level,
             'fans_club_level': getattr(club, 'level', 0) or 0,
             'gender': getattr(message_user, 'gender', 0) or 0,
@@ -306,9 +310,13 @@ class WebDouyinLiveFetcher:
             self.monitored_room.update_contribution(
                 fields['user_id'], fields['user'], chat_count=1,
                 display_id=fields['display_id'],
+                user_avatar=fields['avatar'],
                 **{key: fields[key] for key in ('user_level', 'fans_club_level', 'gender',
                                                'follower_count', 'following_count', 'age_range')},
             )
+        self.monitored_room.observe_user_avatar(
+            fields['user_id'], fields['user'], fields['avatar'], fields['avatar_uri'],
+        )
         self.socketio.emit(f'room_{self.live_id}', {
             'type': 'chat',
             'session_id': emit_session_id,
@@ -491,8 +499,6 @@ class WebDouyinLiveFetcher:
             f"msg:{self.live_id}:{self.current_session_id}:{msg_id}" if msg_id else None
         )
         dedupe_key = f"trace:{trace_id}" if trace_id else persisted_key
-        avatar_urls = getattr(getattr(gift_msg.user, 'avatar_thumb', None), 'url_list_list', None)
-        avatar = avatar_urls[0] if avatar_urls else None
         data_service = self.monitored_room.manager.data_service
 
         with self.monitored_room.data_lock:
@@ -562,7 +568,8 @@ class WebDouyinLiveFetcher:
                         self.monitored_room.update_contribution(
                             fields['user_id'], fields['user'], gift_value=item_value,
                             display_id=fields['display_id'],
-                            gift_count=item_count, user_avatar=avatar,
+                            gift_count=item_count,
+                            user_avatar=fields['avatar'],
                             **{key: fields[key] for key in ('user_level', 'fans_club_level', 'gender',
                                                            'follower_count', 'following_count', 'age_range')},
                         )
@@ -581,6 +588,10 @@ class WebDouyinLiveFetcher:
                 # 整包完成才屏蔽外层重放，部分保存失败时仍可重试未落库的子礼物。
                 if completed and dedupe_key:
                     self.monitored_room.remember_trace(dedupe_key)
+            if payloads:
+                self.monitored_room.observe_user_avatar(
+                    fields['user_id'], fields['user'], fields['avatar'], fields['avatar_uri'],
+                )
             for payload in payloads:
                 self.socketio.emit(f'room_{self.live_id}', payload, room=f'room_{self.live_id}')
             if payloads:
@@ -628,7 +639,8 @@ class WebDouyinLiveFetcher:
                 self.monitored_room.update_contribution(
                     fields['user_id'], fields['user'], gift_value=partial_value,
                     display_id=fields['display_id'],
-                    gift_count=partial_count, user_avatar=avatar,
+                    gift_count=partial_count,
+                    user_avatar=fields['avatar'],
                     **{key: fields[key] for key in ('user_level', 'fans_club_level', 'gender',
                                                    'follower_count', 'following_count', 'age_range')},
                 )
@@ -640,6 +652,9 @@ class WebDouyinLiveFetcher:
                     data_service.increment_session_stats(
                         emit_session_id, income_delta=partial_value, gift_count_delta=partial_count,
                     )
+        self.monitored_room.observe_user_avatar(
+            fields['user_id'], fields['user'], fields['avatar'], fields['avatar_uri'],
+        )
         payload = {
             'type': 'gift', 'session_id': emit_session_id, **fields,
             'gift_name': gift_name, 'gift_count': partial_count,
@@ -707,18 +722,21 @@ class WebDouyinLiveFetcher:
                 return
             real_delta = self._apply_like_delta(self.monitored_room.stats, count, total)
             self.log.debug(f"点赞 msg+{count}, 平台total={total}, 监控增量+{real_delta}")
-            avatar_urls = getattr(getattr(like_msg.user, 'avatar_thumb', None), 'url_list_list', None)
             if count > 0:
                 self.monitored_room.update_contribution(
                     fields['user_id'], fields['user'], like_count=count,
                     display_id=fields['display_id'],
-                    user_avatar=avatar_urls[0] if avatar_urls else None,
+                    user_avatar=fields['avatar'],
                     user_level=fields['user_level'], fans_club_level=fields['fans_club_level'],
                 )
             if self.current_session_id and real_delta > 0:
                 self.monitored_room.manager.data_service.increment_session_stats(
                     self.current_session_id, like_count_delta=real_delta,
                 )
+        if count > 0:
+            self.monitored_room.observe_user_avatar(
+                fields['user_id'], fields['user'], fields['avatar'], fields['avatar_uri'],
+            )
         if real_delta > 0 or count > 0:
             self._emit_room_stats_throttled()
 

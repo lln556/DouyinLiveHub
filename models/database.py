@@ -236,3 +236,28 @@ class LiveSession(Base):
 
     def __repr__(self):
         return f'<LiveSession(live_id={self.live_id}, status={self.status}, income={self.total_income})>'
+
+
+class UserAvatarHistory(Base):
+    __tablename__ = 'user_avatar_history'
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String(50), nullable=False, index=True, comment='用户ID')
+    avatar_key = Column(String(64), nullable=False, comment='规范化头像去重键(SHA-256前40位)')
+    avatar_uri = Column(String(255), nullable=True, comment='原始Protobuf Image.uri')
+    source_url = Column(String(500), nullable=False, comment='最近观测到的远端头像URL')
+    local_path = Column(String(255), nullable=True, comment='本地缓存相对路径')
+    fetch_status = Column(String(20), nullable=False, default='pending', comment='缓存状态: pending/cached/failed')
+    observed_user_name = Column(String(100), nullable=True, comment='使用该头像时观测到的最近昵称')
+    observed_names = Column(SQLAlchemyJSON, nullable=True, comment='使用该头像时观测到的历史昵称列表(JSON)')
+    seen_count = Column(Integer, nullable=False, default=1, comment='观测次数')
+    first_seen_at = Column(DateTime, nullable=False, default=get_china_now, comment='首次观测时间')
+    last_seen_at = Column(DateTime, nullable=False, default=get_china_now, index=True, comment='最近观测时间')
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'avatar_key', name='uq_user_avatar_key'),
+        Index('idx_user_avatar_last_seen', 'user_id', 'last_seen_at'),
+    )
+
+    def __repr__(self):
+        return f'<UserAvatarHistory(user_id={self.user_id}, avatar_key={self.avatar_key[:8]}, status={self.fetch_status})>'
