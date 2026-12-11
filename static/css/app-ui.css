@@ -1037,6 +1037,277 @@ dialog.hub-modal > :is(.modal-content, .user-modal-content) {
     color: #ffffff;
 }
 
+.user-avatar-trigger {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.14s ease, box-shadow 0.14s ease;
+
+    &:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 0 0 2px var(--hub-surface), 0 0 0 4px var(--hub-border-strong);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--hub-primary);
+        outline-offset: 2px;
+    }
+}
+
+.user-former-names {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px;
+    margin-block-start: 4px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--hub-muted);
+    max-width: 100%;
+}
+
+.user-former-names-label {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: var(--hub-text-soft);
+}
+
+.user-former-names-list {
+    word-break: break-word;
+}
+
+.user-avatar-history {
+    margin-block-start: 12px;
+    padding-block-start: 10px;
+    border-block-start: 1px solid var(--hub-border);
+}
+
+.user-avatar-history-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--hub-muted);
+    font-variant-numeric: tabular-nums;
+    margin-block-end: 6px;
+}
+
+.user-avatar-history-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    padding-block: 3px;
+    padding-inline: 2px;
+    scrollbar-width: thin;
+}
+
+.user-avatar-thumb-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 32px;
+    block-size: 32px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1.5px solid var(--hub-border);
+    background: var(--hub-surface);
+    cursor: pointer;
+    flex-shrink: 0;
+    overflow: hidden;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+
+    &:hover {
+        border-color: var(--hub-border-strong);
+        transform: translateY(-1px);
+    }
+
+    &.is-current {
+        border-color: var(--hub-primary);
+        box-shadow: 0 0 0 2px var(--hub-surface-soft), 0 0 0 3.5px color-mix(in srgb, var(--hub-primary) 42%, transparent);
+    }
+
+    &.is-selected {
+        border-color: var(--hub-primary);
+        box-shadow: 0 0 0 2px var(--hub-surface-soft), 0 0 0 4px var(--hub-primary);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--hub-primary);
+        outline-offset: 2px;
+    }
+}
+
+.user-avatar-thumb-img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.user-avatar-thumb-fallback {
+    inline-size: 100%;
+    block-size: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--hub-primary-soft);
+    color: var(--hub-text);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.user-avatar-preview {
+    margin-block-start: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--hub-border);
+    background: var(--hub-surface);
+    box-shadow: var(--hub-shadow-sm);
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.user-avatar-preview-media {
+    inline-size: 72px;
+    block-size: 72px;
+    border-radius: 10px;
+    border: 1px solid var(--hub-border);
+    background: var(--hub-surface-soft);
+    overflow: hidden;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.user-avatar-preview-img {
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.user-avatar-preview-fallback {
+    inline-size: 100%;
+    block-size: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--hub-primary);
+    color: #ffffff;
+    font-size: 22px;
+    font-weight: 700;
+}
+
+.user-avatar-preview-body {
+    min-inline-size: 0;
+    flex: 1;
+}
+
+.user-avatar-preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-block-end: 6px;
+}
+
+.user-avatar-preview-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.user-avatar-preview-tag {
+    display: inline-flex;
+    align-items: center;
+    padding-block: 1px;
+    padding-inline: 7px;
+    border-radius: 999px;
+    border: 1px solid var(--hub-border);
+    background: var(--hub-surface-soft);
+    color: var(--hub-text-soft);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
+
+    &.is-current {
+        background: var(--hub-primary);
+        border-color: var(--hub-primary);
+        color: #ffffff;
+    }
+
+    &.is-cached {
+        background: var(--hub-ok-soft);
+        border-color: #a7f3d0;
+        color: var(--hub-ok);
+    }
+}
+
+.user-avatar-preview-close {
+    inline-size: 24px;
+    block-size: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--hub-muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+
+    &:hover {
+        background: var(--hub-surface-soft);
+        border-color: var(--hub-border);
+        color: var(--hub-text);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--hub-primary);
+        outline-offset: 1px;
+    }
+}
+
+.user-avatar-preview-meta {
+    display: grid;
+    gap: 3px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--hub-text-soft);
+    font-variant-numeric: tabular-nums;
+}
+
+.user-avatar-preview-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.user-avatar-preview-key {
+    color: var(--hub-muted);
+    flex-shrink: 0;
+}
+
+@media (forced-colors: active) {
+    .user-avatar-thumb-btn.is-current,
+    .user-avatar-thumb-btn.is-selected {
+        border-color: Highlight;
+        outline: 2px solid Highlight;
+    }
+}
+
 .user-context-pills {
     display: flex;
     flex-wrap: wrap;

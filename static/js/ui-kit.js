@@ -994,6 +994,116 @@
         img.parentNode.replaceChild(document.createTextNode(alt), img);
     }
 
+    const SAFE_LOCAL_AVATAR_RE = /^\/avatar_img\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+    function isSafeAvatarUrl(url) {
+        if (typeof url !== 'string' || !url || url.length > 1000) return false;
+        if (/[\s<>"']/.test(url)) return false;
+        if (url.startsWith('/avatar_img/')) {
+            return SAFE_LOCAL_AVATAR_RE.test(url) && !url.includes('/..') && !url.includes('../');
+        }
+        try {
+            const parsed = new URL(url);
+            if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+                return false;
+            }
+            return Boolean(parsed.hostname);
+        } catch {
+            return false;
+        }
+    }
+
+    function normalizeUserAvatarHistory(user) {
+        const raw = Array.isArray(user?.avatar_history) ? user.avatar_history : [];
+        return raw
+            .filter((item) => item && typeof item === 'object')
+            .map((item, idx) => {
+                const safePrimary = isSafeAvatarUrl(item.url) ? item.url : '';
+                const safeFallback = isSafeAvatarUrl(item.fallback_url) ? item.fallback_url : '';
+                const url = safePrimary || safeFallback;
+                return {
+                    avatar_key: String(item.avatar_key || `idx-${idx}`),
+                    url,
+                    fallback_url: safeFallback && safeFallback !== url ? safeFallback : '',
+                    cached: Boolean(item.cached),
+                    observed_user_name: typeof item.observed_user_name === 'string' ? item.observed_user_name : '',
+                    seen_count: Math.max(1, Number(item.seen_count || 1) || 1),
+                    first_seen_at: item.first_seen_at || null,
+                    last_seen_at: item.last_seen_at || null,
+                    is_current: Boolean(item.is_current ?? (idx === 0))
+                };
+            })
+            .filter((item) => Boolean(item.url));
+    }
+
+    function normalizeUserFormerNames(user) {
+        const raw = Array.isArray(user?.former_names) ? user.former_names : [];
+        const seen = new Set();
+        const names = [];
+        for (const item of raw) {
+            if (typeof item !== 'string') continue;
+            const trimmed = item.trim();
+            if (!trimmed || isBlankNickname(trimmed) || seen.has(trimmed)) continue;
+            seen.add(trimmed);
+            names.push(trimmed);
+        }
+        return names;
+    }
+
+    function formatAvatarHistoryRange(item) {
+        if (!item || typeof item !== 'object') return '-';
+        const firstDate = parseValidDate(item.first_seen_at);
+        const lastDate = parseValidDate(item.last_seen_at);
+        if (firstDate && lastDate) {
+            const firstText = formatShortDateTime(firstDate);
+            const lastText = formatShortDateTime(lastDate);
+            return firstText === lastText ? lastText : `${firstText} ~ ${lastText}`;
+        }
+        if (lastDate || firstDate) {
+            return formatShortDateTime(lastDate || firstDate);
+        }
+        return '-';
+    }
+
+    function formatAvatarThumbTitle(item) {
+        if (!item || typeof item !== 'object') return '历史头像';
+        const parts = [item.is_current ? '当前头像' : '历史头像'];
+        if (item.observed_user_name && !isBlankNickname(item.observed_user_name)) {
+            parts.push(`昵称: ${item.observed_user_name}`);
+        }
+        const range = formatAvatarHistoryRange(item);
+        if (range && range !== '-') {
+            parts.push(range);
+        }
+        if (item.seen_count > 1) {
+            parts.push(`观测 ${formatCompactNumber(item.seen_count)} 次`);
+        }
+        return parts.join(' · ');
+    }
+
+    function getAvatarFallbackKey(slotKey, primaryUrl, fallbackUrl) {
+        return `${String(slotKey || 'main')}::${String(primaryUrl || '')}::${String(fallbackUrl || '')}`;
+    }
+
+    function resolveAvatarDisplayUrl(primaryUrl, fallbackUrl, fallbackState) {
+        if (fallbackState === 'broken') return '';
+        const safePrimary = isSafeAvatarUrl(primaryUrl) ? primaryUrl : '';
+        const safeFallback = isSafeAvatarUrl(fallbackUrl) ? fallbackUrl : '';
+        if (fallbackState === 'fallback') {
+            return safeFallback || '';
+        }
+        return safePrimary || safeFallback || '';
+    }
+
+    function nextAvatarFallbackState(primaryUrl, fallbackUrl, currentState) {
+        const safePrimary = isSafeAvatarUrl(primaryUrl) ? primaryUrl : '';
+        const safeFallback = isSafeAvatarUrl(fallbackUrl) ? fallbackUrl : '';
+        if (!currentState && safeFallback && safeFallback !== safePrimary) {
+            return 'fallback';
+        }
+        return 'broken';
+    }
+
     global.HubUI = {
         formatInteger,
         formatCompactNumber,
@@ -1023,6 +1133,14 @@
         formatAvatarInitial,
         isSafeEmojiUrl,
         parseChatSegments,
-        handleEmojiError
+        handleEmojiError,
+        isSafeAvatarUrl,
+        normalizeUserAvatarHistory,
+        normalizeUserFormerNames,
+        formatAvatarHistoryRange,
+        formatAvatarThumbTitle,
+        resolveAvatarDisplayUrl,
+        nextAvatarFallbackState,
+        getAvatarFallbackKey
     };
 })(window);

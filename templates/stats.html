@@ -801,19 +801,42 @@
             <div v-if="showUserMessagesModal" class="user-modal-content">
                 <div class="user-header">
                     <div class="flex justify-between items-start mb-4">
-                        <div class="flex items-center">
-                            <img
-                                v-if="userMessagesData.user.avatar"
-                                :src="userMessagesData.user.avatar"
-                                referrerpolicy="no-referrer"
-                                decoding="async"
-                                width="56"
-                                height="56"
-                                alt=""
-                                class="user-avatar-large mr-4">
-                            <div v-else class="user-avatar-large user-avatar-fallback flex items-center justify-center text-2xl font-bold mr-4"
-                                 v-text="formatAvatarInitial(userMessagesData.user.nickname, userMessagesData.user.user_id)"></div>
-                            <div>
+                        <div class="flex items-center min-w-0">
+                            <button
+                                v-if="userAvatarHistory.length > 0"
+                                type="button"
+                                @click="toggleAvatarPreview(userAvatarHistory[0])"
+                                aria-label="查看头像详情"
+                                title="点击查看头像详情"
+                                class="user-avatar-trigger mr-4">
+                                <img
+                                    v-if="mainUserAvatarSrc"
+                                    :src="mainUserAvatarSrc"
+                                    referrerpolicy="no-referrer"
+                                    decoding="async"
+                                    width="56"
+                                    height="56"
+                                    alt=""
+                                    class="user-avatar-large"
+                                    @error="onMainAvatarError">
+                                <div v-else class="user-avatar-large user-avatar-fallback flex items-center justify-center text-2xl font-bold"
+                                     v-text="formatAvatarInitial(userMessagesData.user.nickname, userMessagesData.user.user_id)"></div>
+                            </button>
+                            <template v-else>
+                                <img
+                                    v-if="mainUserAvatarSrc"
+                                    :src="mainUserAvatarSrc"
+                                    referrerpolicy="no-referrer"
+                                    decoding="async"
+                                    width="56"
+                                    height="56"
+                                    alt=""
+                                    class="user-avatar-large mr-4"
+                                    @error="onMainAvatarError">
+                                <div v-else class="user-avatar-large user-avatar-fallback flex items-center justify-center text-2xl font-bold mr-4"
+                                     v-text="formatAvatarInitial(userMessagesData.user.nickname, userMessagesData.user.user_id)"></div>
+                            </template>
+                            <div class="min-w-0">
                                 <h2 id="stats-user-modal-title" class="text-xl font-bold text-gray-900 flex items-center">
                                     <span v-text="formatDisplayName(userMessagesData.user.nickname, userMessagesData.user.user_id)"></span>
                                     <img v-if="userMessagesData.user.level"
@@ -830,6 +853,13 @@
                                 <div v-if="userMessagesData.user.display_id || userMessagesData.user.user_id"
                                      class="mt-0.5 text-xs text-gray-400 font-mono truncate">
                                     <span v-if="userMessagesData.user.display_id" v-text="'抖音号: ' + userMessagesData.user.display_id + ' · '"></span><span v-if="userMessagesData.user.user_id" v-text="'ID: ' + userMessagesData.user.user_id"></span>
+                                </div>
+                                <div v-if="userFormerNames.length > 0"
+                                     class="user-former-names"
+                                     data-user-former-names="1"
+                                     :title="'曾用名: ' + userFormerNames.join('、')">
+                                    <span class="user-former-names-label">曾用名:</span>
+                                    <span class="user-former-names-list" v-text="userFormerNames.join('、')"></span>
                                 </div>
                                 <div v-if="userCardRoomLabel || userCardDisplayStats.sessionCount > 0" class="user-context-pills">
                                     <span v-if="userCardRoomLabel" class="user-context-pill" data-user-room-pill="1" v-text="userCardRoomLabel"></span>
@@ -854,6 +884,87 @@
                             <span class="text-gray-300 mx-1">·</span>
                             <span class="font-semibold text-gray-900" v-text="formatNumber(userMessagesData.user.follower_count || 0)"></span>
                             <span>粉丝</span>
+                        </div>
+                    </div>
+
+                    <div v-if="userAvatarHistory.length > 1" class="user-avatar-history" data-user-avatar-history="1">
+                        <div class="user-avatar-history-label" v-text="'历史头像 (' + userAvatarHistory.length + ')'"></div>
+                        <div class="user-avatar-history-strip" role="list" aria-label="历史头像列表">
+                            <button
+                                v-for="item in userAvatarHistory"
+                                :key="item.avatar_key"
+                                type="button"
+                                role="listitem"
+                                @click="toggleAvatarPreview(item)"
+                                :aria-pressed="selectedAvatarPreview && selectedAvatarPreview.avatar_key === item.avatar_key ? 'true' : 'false'"
+                                :title="formatAvatarThumbTitle(item)"
+                                :class="['user-avatar-thumb-btn', item.is_current ? 'is-current' : '', selectedAvatarPreview && selectedAvatarPreview.avatar_key === item.avatar_key ? 'is-selected' : '']">
+                                <img
+                                    v-if="getHistoryAvatarSrc(item)"
+                                    :src="getHistoryAvatarSrc(item)"
+                                    referrerpolicy="no-referrer"
+                                    loading="lazy"
+                                    decoding="async"
+                                    width="32"
+                                    height="32"
+                                    alt=""
+                                    class="user-avatar-thumb-img"
+                                    @error="onHistoryAvatarError(item)">
+                                <span
+                                    v-else
+                                    class="user-avatar-thumb-fallback"
+                                    v-text="formatAvatarInitial(item.observed_user_name || userMessagesData.user.nickname, userMessagesData.user.user_id)"></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="selectedAvatarPreview" class="user-avatar-preview" data-user-avatar-preview="1">
+                        <div class="user-avatar-preview-media">
+                            <img
+                                v-if="getHistoryAvatarSrc(selectedAvatarPreview)"
+                                :src="getHistoryAvatarSrc(selectedAvatarPreview)"
+                                referrerpolicy="no-referrer"
+                                decoding="async"
+                                width="72"
+                                height="72"
+                                alt=""
+                                class="user-avatar-preview-img"
+                                @error="onHistoryAvatarError(selectedAvatarPreview)">
+                            <span
+                                v-else
+                                class="user-avatar-preview-fallback"
+                                v-text="formatAvatarInitial(selectedAvatarPreview.observed_user_name || userMessagesData.user.nickname, userMessagesData.user.user_id)"></span>
+                        </div>
+                        <div class="user-avatar-preview-body">
+                            <div class="user-avatar-preview-head">
+                                <div class="user-avatar-preview-badges">
+                                    <span :class="['user-avatar-preview-tag', selectedAvatarPreview.is_current ? 'is-current' : '']"
+                                          v-text="selectedAvatarPreview.is_current ? '当前头像' : '历史头像'"></span>
+                                    <span v-if="selectedAvatarPreview.cached" class="user-avatar-preview-tag is-cached">本地存档</span>
+                                </div>
+                                <button type="button"
+                                        @click="closeAvatarPreview"
+                                        aria-label="关闭头像预览"
+                                        class="user-avatar-preview-close">&times;</button>
+                            </div>
+                            <div class="user-avatar-preview-meta">
+                                <div v-if="selectedAvatarPreview.observed_user_name" class="user-avatar-preview-row">
+                                    <span class="user-avatar-preview-key">观测昵称:</span>
+                                    <span v-text="formatDisplayName(selectedAvatarPreview.observed_user_name, userMessagesData.user.user_id)"></span>
+                                </div>
+                                <div class="user-avatar-preview-row">
+                                    <span class="user-avatar-preview-key">首次观测:</span>
+                                    <span v-text="formatDateTime(selectedAvatarPreview.first_seen_at)"></span>
+                                </div>
+                                <div class="user-avatar-preview-row">
+                                    <span class="user-avatar-preview-key">最近观测:</span>
+                                    <span v-text="formatDateTime(selectedAvatarPreview.last_seen_at)"></span>
+                                </div>
+                                <div class="user-avatar-preview-row">
+                                    <span class="user-avatar-preview-key">观测次数:</span>
+                                    <span v-text="formatNumber(selectedAvatarPreview.seen_count) + ' 次'"></span>
+                                </div>
+                            </div>
                         </div>
                     </div>
 

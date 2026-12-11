@@ -452,6 +452,25 @@ def serve_emoji_img(filename):
     return send_from_directory('data/emoji_img', filename)
 
 
+@app.route('/avatar_img/<path:filename>')
+def serve_avatar_img(filename):
+    """提供本地存档的用户历史头像（受登录保护，不允许公共代理缓存）。"""
+    if not filename or '\\' in filename or '\x00' in filename:
+        return jsonify({'error': '头像不存在'}), 404
+    cache_root = Path(config.AVATAR_CACHE_DIR).resolve()
+    try:
+        candidate = (cache_root / filename).resolve()
+    except (OSError, ValueError):
+        return jsonify({'error': '头像不存在'}), 404
+    if candidate == cache_root or not candidate.is_relative_to(cache_root) or not candidate.is_file():
+        return jsonify({'error': '头像不存在'}), 404
+    response = send_from_directory(cache_root, filename)
+    if response.status_code in (200, 206, 304):
+        response.headers['Cache-Control'] = 'private, max-age=604800'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
 @app.route('/')
 def index():
     """首页 - 房间列表"""

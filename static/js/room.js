@@ -50,8 +50,13 @@ const app = new Vue({
         userMessagesTab: 'all',
         userCardScopeMode: 'all',
         userCardFocusSpec: null,
+        selectedAvatarPreviewKey: null,
+        avatarFallbackState: {},
         userMessagesData: {
-            user: {},
+            user: {
+                avatar_history: [],
+                former_names: []
+            },
             stats: {
                 total_messages: 0,
                 chat_count: 0,
@@ -196,6 +201,25 @@ const app = new Vue({
                 focusSpec: this.userCardFocusSpec,
                 currentLiveId: this.liveId
             });
+        },
+        userAvatarHistory() {
+            return window.HubUI.normalizeUserAvatarHistory(this.userMessagesData?.user);
+        },
+        userFormerNames() {
+            return window.HubUI.normalizeUserFormerNames(this.userMessagesData?.user);
+        },
+        selectedAvatarPreview() {
+            if (!this.selectedAvatarPreviewKey) return null;
+            return this.userAvatarHistory.find((item) => item.avatar_key === this.selectedAvatarPreviewKey) || null;
+        },
+        mainUserAvatarSrc() {
+            const user = this.userMessagesData?.user || {};
+            const stateKey = window.HubUI.getAvatarFallbackKey('main', user.avatar, user.avatar_fallback);
+            return window.HubUI.resolveAvatarDisplayUrl(
+                user.avatar,
+                user.avatar_fallback,
+                this.avatarFallbackState[stateKey]
+            );
         }
     },
     watch: {
@@ -1020,10 +1044,14 @@ const app = new Vue({
             return 'rank-other';
         },
         resetUserMessagesData(userId = null, userName = null) {
+            this.selectedAvatarPreviewKey = null;
+            this.avatarFallbackState = {};
             this.userMessagesData = {
                 user: {
                     user_id: userId,
-                    nickname: userName
+                    nickname: userName,
+                    avatar_history: [],
+                    former_names: []
                 },
                 stats: {
                     total_messages: 0,
@@ -1326,6 +1354,50 @@ const app = new Vue({
         },
         onEmojiError(event) {
             window.HubUI.handleEmojiError(event);
+        },
+        getHistoryAvatarSrc(item) {
+            if (!item) return '';
+            const stateKey = window.HubUI.getAvatarFallbackKey(item.avatar_key, item.url, item.fallback_url);
+            return window.HubUI.resolveAvatarDisplayUrl(
+                item.url,
+                item.fallback_url,
+                this.avatarFallbackState[stateKey]
+            );
+        },
+        onMainAvatarError() {
+            const user = this.userMessagesData?.user || {};
+            const stateKey = window.HubUI.getAvatarFallbackKey('main', user.avatar, user.avatar_fallback);
+            const nextState = window.HubUI.nextAvatarFallbackState(
+                user.avatar,
+                user.avatar_fallback,
+                this.avatarFallbackState[stateKey]
+            );
+            this.$set(this.avatarFallbackState, stateKey, nextState);
+        },
+        onHistoryAvatarError(item) {
+            if (!item?.avatar_key) return;
+            const stateKey = window.HubUI.getAvatarFallbackKey(item.avatar_key, item.url, item.fallback_url);
+            const nextState = window.HubUI.nextAvatarFallbackState(
+                item.url,
+                item.fallback_url,
+                this.avatarFallbackState[stateKey]
+            );
+            this.$set(this.avatarFallbackState, stateKey, nextState);
+        },
+        toggleAvatarPreview(item) {
+            if (!item?.avatar_key) return;
+            this.selectedAvatarPreviewKey = this.selectedAvatarPreviewKey === item.avatar_key
+                ? null
+                : item.avatar_key;
+        },
+        closeAvatarPreview() {
+            this.selectedAvatarPreviewKey = null;
+        },
+        formatAvatarThumbTitle(item) {
+            return window.HubUI.formatAvatarThumbTitle(item);
+        },
+        formatAvatarHistoryRange(item) {
+            return window.HubUI.formatAvatarHistoryRange(item);
         },
         openSessionsModal() {
             this.showSessionsModal = true;
