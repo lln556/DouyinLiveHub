@@ -86,6 +86,7 @@ _TRUNCATE_TABLES = [
     "chat_messages",
     "gift_messages",
     "user_contributions",
+    "user_avatar_history",
     "room_stats",
     "system_events",
     "live_sessions",

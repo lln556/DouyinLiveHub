@@ -20,7 +20,7 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-849%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="849 Tests" /></a>
+  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-860%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="860 Tests" /></a>
 </p>
 
 <p>
@@ -70,11 +70,11 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
   <tr>
     <td width="50%" valign="top">
       <strong>Multi-range ECharts dashboard and user cards</strong><br />
-      Filter from 7 days to custom dates with shareable deep links (<code>?live_id=...&amp;range=...&amp;session_id=...</code>). Per-session income and like averages exclude zero-value sessions from their denominators, while average duration uses only sessions with a start time. Debounced 350 ms fuzzy search finds nicknames, IDs, or blank nicknames, and user cards toggle between live and historical scopes.
+      Filter from 7 days to custom dates with shareable deep links (<code>?live_id=...&amp;range=...&amp;session_id=...</code>). Per-session income and like averages exclude zero-value sessions from their denominators, while average duration uses only sessions with a start time. Debounced 350 ms fuzzy search finds nicknames, IDs, or blank nicknames, and user cards toggle between live and historical scopes with deduplicated local avatar history and aggregated former nicknames.
     </td>
     <td width="50%" valign="top">
-      <strong>Vendored frontend and 849 automated tests</strong><br />
-      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 33 test files containing 849 pytest cases.
+      <strong>Vendored frontend and 860 automated tests</strong><br />
+      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 34 test files containing 860 pytest cases.
     </td>
   </tr>
 </table>
@@ -125,7 +125,7 @@ flowchart LR
     POOL["services/cookie_pool.py<br/>Multi-Cookie Pool · Health · Failover"] --> CRAWL
     CRAWL --> PROTO["protobuf/<br/>betterproto Frame Decoding"]
     PROTO --> HANDLER["ws_handlers/<br/>1,882 Gift Catalog · trace_id Dedupe"]
-    HANDLER --> DB[("MySQL 8<br/>7 Application Tables")]
+    HANDLER --> DB[("MySQL 8<br/>8 Application Tables")]
     HANDLER --> SIO["Flask-SocketIO<br/>Live Event Broadcast"]
     SCHED["services/scheduler_service.py<br/>Restarts · Snapshots · Retention"] --> DB
     DB --> HTTP["app.py & api/rooms.py<br/>HTTP Query & Config API"]
@@ -134,15 +134,15 @@ flowchart LR
 ```
 
 <details>
-<summary>Expand module layout and the 7 MySQL tables</summary>
+<summary>Expand module layout and the 8 MySQL tables</summary>
 
 | Layer | Key paths | Responsibilities |
 | :--- | :--- | :--- |
 | Protocol and fetcher | `crawler/`, `protobuf/` | WebSocket sessions, `mini_racer` JS signature generation, room status probes, `betterproto` binary decoding |
-| Services and scheduler | `ws_handlers/`, `services/room_manager.py`, `services/cookie_pool.py`, `services/cookie_health.py`, `services/data_service.py`, `services/scheduler_service.py` | Message routing, DIY box unpacking and replay dedupe, multi-room lifecycles, cookie pool management, SQLAlchemy persistence, periodic jobs |
-| Web and API | `app.py`, `api/rooms.py` | Flask HTTP endpoints, Socket.IO broadcasts, `/login` authentication, runtime proxy and cookie settings |
+| Services and scheduler | `ws_handlers/`, `services/room_manager.py`, `services/avatar_history.py`, `services/cookie_pool.py`, `services/cookie_health.py`, `services/data_service.py`, `services/scheduler_service.py` | Message routing, DIY box unpacking and replay dedupe, deduplicated SSRF-guarded local avatar archiving, multi-room lifecycles, cookie pool management, SQLAlchemy persistence, periodic jobs |
+| Web and API | `app.py`, `api/rooms.py` | Flask HTTP endpoints, Socket.IO broadcasts, `/login` authentication, authenticated `/avatar_img/` local cache route, runtime proxy and cookie settings |
 | Bundled frontend | `templates/`, `static/`, `static/vendor/`, `data/emoji_img/` | Vue pages, pruned Tailwind CSS, ECharts charts, 213 local WebP base emojis, Gzip and cache headers |
-| Persistence | `models/database.py` | 7 MySQL 8 tables: `live_rooms`, `live_sessions`, `chat_messages`, `gift_messages`, `room_stats`, `user_contributions`, `system_events` |
+| Persistence | `models/database.py` | 8 MySQL 8 tables: `live_rooms`, `live_sessions`, `chat_messages`, `gift_messages`, `room_stats`, `user_contributions`, `user_avatar_history`, `system_events` |
 
 </details>
 
@@ -155,7 +155,7 @@ DouyinLiveHub builds on [saermart/DouyinLiveWebFetcher](https://github.com/saerm
 | Capability | DouyinLiveHub | saermart/DouyinLiveWebFetcher |
 | :--- | :--- | :--- |
 | Multi-room 24/7 polling | Tracks multiple rooms, connects on stream start, and staggers probes with random jitter | Runs manually for one room |
-| Storage and history | Persists 7 tables in MySQL 8 with session, range, and user queries | Prints to terminal unless you build storage |
+| Storage and history | Persists 8 tables in MySQL 8 with session, range, user, and avatar/nickname history queries | Prints to terminal unless you build storage |
 | Web UI and charts | Console, live room feed, ECharts dashboard, and viewer cards with vendored frontend libraries | No web interface |
 | Cookie management | Web multi-cookie pool with round-robin, least-loaded, failover, and cooldown logic | Uses a guest `ttwid` cookie |
 | Gift unpacking and dedupe | 1,882-entry gift catalog for DIY box unpacking, BUFF skin pricing, and `trace_id` reconnect dedupe | Reads raw single-packet fields only |
@@ -223,10 +223,10 @@ cp .env.example .env
 
 ## Testing and quality
 
-The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **33 test files and 849 pytest cases**.
+The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **34 test files and 860 pytest cases**.
 
 > [!CAUTION]
-> `tests/.env.test` targets an isolated `douyin_live_test` database on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 7 application tables before every test, so never point it at a database holding real records.
+> `tests/.env.test` targets an isolated `douyin_live_test` database on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 8 application tables before every test, so never point it at a database holding real records.
 
 <details>
 <summary>View test layer commands and E2E prerequisites</summary>
@@ -280,7 +280,7 @@ Set the proxy host to `host.docker.internal` in `.env` or the web UI, and allow 
 <details>
 <summary>How do I control data retention or back up the database?</summary>
 
-Set `DATA_RETENTION_DAYS` in `.env` or the web settings dialog (`90` days by default; `0` disables scheduled cleanup). Scheduled cleanup prunes expired records from `chat_messages`, `gift_messages`, `room_stats`, and `system_events` in bounded batches, with active live sessions exempted for chat and gift records. Run `scripts/backup_db.sh` for database backups.
+Set `DATA_RETENTION_DAYS` in `.env` or the web settings dialog (`90` days by default; `0` disables scheduled cleanup). Scheduled cleanup prunes expired records from `chat_messages`, `gift_messages`, `room_stats`, `system_events`, and `user_avatar_history` in bounded batches, deleting unreferenced local cached avatar files under `data/avatars/` while exempting active live sessions for chat and gift records. Run `scripts/backup_db.sh` for database backups.
 
 </details>
 

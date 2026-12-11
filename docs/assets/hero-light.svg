@@ -93,7 +93,7 @@
     <g transform="translate(20, 58)">
       <rect width="106" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
       <text x="12" y="20" fill="#64748B" font-family="system-ui, sans-serif" font-size="10.5">TESTS</text>
-      <text x="12" y="38" fill="#0F172A" font-family="ui-monospace, SFMono-Regular, monospace" font-size="16" font-weight="700">849</text>
+      <text x="12" y="38" fill="#0F172A" font-family="ui-monospace, SFMono-Regular, monospace" font-size="16" font-weight="700">860</text>
 
       <rect x="117" width="106" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
       <text x="129" y="20" fill="#64748B" font-family="system-ui, sans-serif" font-size="10.5">GIFT CATALOG</text>

@@ -20,7 +20,7 @@
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-849%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="849 Tests" /></a>
+  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-860%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="860 Tests" /></a>
 </p>
 
 <p>
@@ -70,11 +70,11 @@
   <tr>
     <td width="50%" valign="top">
       <strong>多维度 ECharts 看板与用户卡片</strong><br />
-      覆盖近 7 天至自定义日期范围，支持 URL 深链直达（<code>?live_id=...&amp;range=...&amp;session_id=...</code>）。场均收入与场均点赞分别剔除各自零值场次，场均时长按含开播时间的场次计算。350 毫秒防抖搜索支持空白昵称与抖音号，点击观众可切换当场与历史双维度档案。
+      覆盖近 7 天至自定义日期范围，支持 URL 深链直达（<code>?live_id=...&amp;range=...&amp;session_id=...</code>）。场均收入与场均点赞分别剔除各自零值场次，场均时长按含开播时间的场次计算。350 毫秒防抖搜索支持空白昵称与抖音号，用户卡片可切换当场与历史双维度档案，自动去重存档历史头像到本地并汇总曾用名。
     </td>
     <td width="50%" valign="top">
-      <strong>本地打包前端与 849 项自动化测试</strong><br />
-      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 33 个测试文件共 849 个 pytest 用例。
+      <strong>本地打包前端与 860 项自动化测试</strong><br />
+      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 34 个测试文件共 860 个 pytest 用例。
     </td>
   </tr>
 </table>
@@ -125,7 +125,7 @@ flowchart LR
     POOL["services/cookie_pool.py<br/>多 Cookie 池 · 测活 · 故障转移"] --> CRAWL
     CRAWL --> PROTO["protobuf/<br/>betterproto 帧解码"]
     PROTO --> HANDLER["ws_handlers/<br/>1,882 礼物拆盒 · trace_id 去重"]
-    HANDLER --> DB[("MySQL 8<br/>7 张业务表")]
+    HANDLER --> DB[("MySQL 8<br/>8 张业务表")]
     HANDLER --> SIO["Flask-SocketIO<br/>实时事件广播"]
     SCHED["services/scheduler_service.py<br/>失败重启 · 快照 · 数据清理"] --> DB
     DB --> HTTP["app.py & api/rooms.py<br/>HTTP 查询与配置接口"]
@@ -134,15 +134,15 @@ flowchart LR
 ```
 
 <details>
-<summary>展开查看核心模块与 7 张 MySQL 数据表</summary>
+<summary>展开查看核心模块与 8 张 MySQL 数据表</summary>
 
 | 层级 | 核心文件 | 职责 |
 | :--- | :--- | :--- |
 | 抓取与协议层 | `crawler/`、`protobuf/` | WebSocket 连接、`mini_racer` JS 签名生成、房间状态探测、`betterproto` 二进制帧解码 |
-| 业务与调度层 | `ws_handlers/`、`services/room_manager.py`、`services/cookie_pool.py`、`services/cookie_health.py`、`services/data_service.py`、`services/scheduler_service.py` | 弹幕与礼物路由、DIY 盲盒与防重计账、多房间生命周期、多 Cookie 池与测活、SQLAlchemy 读写、定时快照与清理 |
-| Web 与接口层 | `app.py`、`api/rooms.py` | Flask HTTP API、Socket.IO 实时推送、`/login` 鉴权、代理与 Cookie 在线配置 |
+| 业务与调度层 | `ws_handlers/`、`services/room_manager.py`、`services/avatar_history.py`、`services/cookie_pool.py`、`services/cookie_health.py`、`services/data_service.py`、`services/scheduler_service.py` | 弹幕与礼物路由、DIY 盲盒与防重计账、历史头像去重与防 SSRF 本地存档、多房间生命周期、多 Cookie 池与测活、SQLAlchemy 读写、定时快照与清理 |
+| Web 与接口层 | `app.py`、`api/rooms.py` | Flask HTTP API、Socket.IO 实时推送、`/login` 鉴权、受保护的 `/avatar_img/` 头像缓存路由、代理与 Cookie 在线配置 |
 | 本地打包前端层 | `templates/`、`static/`、`static/vendor/`、`data/emoji_img/` | Vue 响应式页面、裁剪版 Tailwind CSS、ECharts 图表、213 张本地 WebP 基础表情、Gzip 与缓存头 |
-| 数据持久层 | `models/database.py` | MySQL 8 共 7 张表：`live_rooms`、`live_sessions`、`chat_messages`、`gift_messages`、`room_stats`、`user_contributions`、`system_events` |
+| 数据持久层 | `models/database.py` | MySQL 8 共 8 张表：`live_rooms`、`live_sessions`、`chat_messages`、`gift_messages`、`room_stats`、`user_contributions`、`user_avatar_history`、`system_events` |
 
 </details>
 
@@ -155,7 +155,7 @@ flowchart LR
 | 维度 | DouyinLiveHub | saermart/DouyinLiveWebFetcher |
 | :--- | :--- | :--- |
 | 多房间与自动开播监控 | 多房间 24 小时轮询，开播自动连接，带错峰轮询与随机抖动 | 面向单房间手动运行 |
-| 数据持久化与回溯 | MySQL 8 落库 7 张业务表，支持按场次、时段与用户检索历史 | 默认终端打印，需自行实现存储与查询 |
+| 数据持久化与回溯 | MySQL 8 落库 8 张业务表，支持按场次、时段与用户检索历史及头像曾用名档案 | 默认终端打印，需自行实现存储与查询 |
 | Web 控制台与图表 | 控制台、实时房间页、ECharts 统计看板与用户卡片，核心前端库本地打包 | 无图形界面 |
 | Cookie 管理与容灾 | Web 端多 Cookie 池，支持顺序轮询、最少负载、主备切换与自动冷却故障转移 | 默认使用游客 `ttwid` Cookie |
 | 礼物拆盒与去重 | 内置 1,882 条礼物目录拆解 DIY 盲盒，支持 BUFF 进阶定价与 `trace_id` 重连去重 | 仅读取原始单包字段 |
@@ -223,10 +223,10 @@ cp .env.example .env
 
 ## 测试与质量保证
 
-项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **33 个测试文件、849 个 pytest 用例**。
+项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **34 个测试文件、860 个 pytest 用例**。
 
 > [!CAUTION]
-> `tests/.env.test` 默认连接 `localhost:3307` 上的独立测试库 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 7 张业务表，切勿将其指向包含真实数据的数据库。
+> `tests/.env.test` 默认连接 `localhost:3307` 上的独立测试库 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 8 张业务表，切勿将其指向包含真实数据的数据库。
 
 <details>
 <summary>展开查看分层测试命令与 E2E 前置要求</summary>
@@ -280,7 +280,7 @@ uv run pytest --collect-only -q tests/
 <details>
 <summary>如何控制历史数据占用空间或定期备份？</summary>
 
-环境变量 `DATA_RETENTION_DAYS` 默认值为 `90` 天，可在 Web 控制台直接调整。自动清理分批删除超过保留期的历史弹幕（`chat_messages`）、礼物明细（`gift_messages`）、统计快照（`room_stats`）与系统事件（`system_events`），其中弹幕与礼物清理会跳过正在直播中的活动场次。将该值设为 `0` 会禁用自动清理并永久保留本地历史记录。仓库另附 `scripts/backup_db.sh` 用于数据库备份。
+环境变量 `DATA_RETENTION_DAYS` 默认值为 `90` 天，可在 Web 控制台直接调整。自动清理分批删除超过保留期的历史弹幕（`chat_messages`）、礼物明细（`gift_messages`）、统计快照（`room_stats`）、系统事件（`system_events`）与过期历史头像记录（`user_avatar_history`），同时清理已无任何记录引用的本地头像缓存文件（`data/avatars/`）；其中弹幕与礼物清理会跳过正在直播中的活动场次。将该值设为 `0` 会禁用自动清理并永久保留本地历史记录。仓库另附 `scripts/backup_db.sh` 用于数据库备份。
 
 </details>
 

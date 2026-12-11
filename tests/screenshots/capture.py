@@ -113,6 +113,7 @@ def truncate_test_db(ds: DataService) -> None:
             "chat_messages",
             "gift_messages",
             "user_contributions",
+            "user_avatar_history",
             "room_stats",
             "system_events",
             "live_sessions",
