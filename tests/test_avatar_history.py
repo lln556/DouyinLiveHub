@@ -686,3 +686,102 @@ def test_cleanup_old_data_prunes_expired_avatars_and_preserves_shared_files(svc,
         assert len(svc.get_user_avatar_history('u_new_pending', cache_dir=cache_dir)) == 1
     finally:
         avatar_svc.close()
+
+
+def test_backfill_avatar_history_is_idempotent_and_caches_multi_avatar_users(data_service, tmp_path):
+    from models.database import UserContribution
+    from scripts.backfill_avatar_history import backfill_avatar_history_db, cache_pending_avatars
+
+    data_service.create_live_room('bf_room_1', anchor_name='回填主播1')
+    data_service.create_live_room('bf_room_2', anchor_name='回填主播2')
+
+    t_old = datetime(2026, 3, 1, 10, 0)
+    t_mid = datetime(2026, 4, 1, 10, 0)
+    t_live = datetime(2026, 12, 12, 8, 0)
+
+    url_old = 'https://p3.douyinpic.com/aweme/100x100/bf_old.jpg?from=1'
+    url_new = 'https://p11.douyinpic.com/aweme/100x100/bf_new.jpg?from=1'
+    url_single = 'https://p26.douyinpic.com/aweme/100x100/bf_single.jpg?from=1'
+
+    with data_service.get_session() as db:
+        db.add_all([
+            UserContribution(
+                live_id='bf_room_1', anchor_name='回填主播1', user_id='u_multi', user_name='旧名',
+                user_avatar=url_old, created_at=t_old, updated_at=t_old,
+            ),
+            UserContribution(
+                live_id='bf_room_2', anchor_name='回填主播2', user_id='u_multi', user_name='新名',
+                user_avatar=url_new, created_at=t_mid, updated_at=t_mid,
+            ),
+            UserContribution(
+                live_id='bf_room_1', anchor_name='回填主播1', user_id='u_single', user_name='单图用户',
+                user_avatar=url_single, created_at=t_old, updated_at=t_old,
+            ),
+            UserContribution(
+                live_id='bf_room_1', anchor_name='回填主播1', user_id='anon_忽略_0', user_name='匿名',
+                user_avatar=url_single, created_at=t_old, updated_at=t_old,
+            ),
+        ])
+        db.commit()
+
+    new_key = normalize_avatar_key(url_new)
+    data_service.record_user_avatar(
+        'u_multi', new_key, 'https://p3.douyinpic.com/aweme/100x100/bf_new.jpg?from=live',
+        observed_user_name='实时最新名', observed_at=t_live,
+    )
+    data_service.mark_user_avatar_cache_result(
+        'u_multi', new_key, local_path=f'{new_key[:2]}/{new_key}.jpg', fetch_status=FETCH_STATUS_CACHED
+    )
+
+    first_run = backfill_avatar_history_db(data_service, batch_size=2)
+    assert first_run['scanned_rows'] == 4
+    assert first_run['skipped_rows'] == 1
+    assert first_run['unique_avatar_rows'] == 3
+    assert first_run['multi_avatar_users'] == 1
+
+    second_run = backfill_avatar_history_db(data_service, batch_size=2)
+    assert second_run['unique_avatar_rows'] == 3
+
+    with data_service.get_session() as db:
+        multi_new = db.query(UserAvatarHistory).filter_by(user_id='u_multi', avatar_key=new_key).one()
+        assert multi_new.fetch_status == FETCH_STATUS_CACHED
+        assert multi_new.observed_user_name == '实时最新名'
+        assert multi_new.first_seen_at == t_mid
+        assert multi_new.last_seen_at == t_live
+        assert multi_new.seen_count == 1
+        assert db.query(UserAvatarHistory).filter_by(user_id='anon_忽略_0').count() == 0
+
+    downloads = []
+
+    def fake_dl(url):
+        downloads.append(url)
+        return ('image/jpeg', VALID_JPEG)
+
+    cache_dir = tmp_path / 'bf_cache'
+    av_svc = AvatarHistoryService(
+        data_service,
+        cache_dir=cache_dir,
+        enabled=True,
+        local_cache_enabled=True,
+        downloader=fake_dl,
+    )
+    try:
+        cache_stats = cache_pending_avatars(
+            data_service,
+            cache_dir=cache_dir,
+            only_multi_avatar=True,
+            concurrency=2,
+            delay_seconds=0,
+            avatar_service=av_svc,
+        )
+    finally:
+        av_svc.close()
+
+    assert cache_stats['pending_rows'] == 1
+    assert cache_stats['downloaded'] == 1
+    assert downloads == [url_old]
+    old_key = normalize_avatar_key(url_old)
+    assert (cache_dir / old_key[:2] / f'{old_key}.jpg').is_file()
+    with data_service.get_session() as db:
+        single_row = db.query(UserAvatarHistory).filter_by(user_id='u_single').one()
+        assert single_row.fetch_status == 'pending'

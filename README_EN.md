@@ -20,7 +20,7 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-860%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="860 Tests" /></a>
+  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-861%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="861 Tests" /></a>
 </p>
 
 <p>
@@ -73,8 +73,8 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
       Filter from 7 days to custom dates with shareable deep links (<code>?live_id=...&amp;range=...&amp;session_id=...</code>). Per-session income and like averages exclude zero-value sessions from their denominators, while average duration uses only sessions with a start time. Debounced 350 ms fuzzy search finds nicknames, IDs, or blank nicknames, and user cards toggle between live and historical scopes with deduplicated local avatar history and aggregated former nicknames.
     </td>
     <td width="50%" valign="top">
-      <strong>Vendored frontend and 860 automated tests</strong><br />
-      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 34 test files containing 860 pytest cases.
+      <strong>Vendored frontend and 861 automated tests</strong><br />
+      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 34 test files containing 861 pytest cases.
     </td>
   </tr>
 </table>
@@ -223,7 +223,7 @@ cp .env.example .env
 
 ## Testing and quality
 
-The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **34 test files and 860 pytest cases**.
+The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **34 test files and 861 pytest cases**.
 
 > [!CAUTION]
 > `tests/.env.test` targets an isolated `douyin_live_test` database on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 8 application tables before every test, so never point it at a database holding real records.

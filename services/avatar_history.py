@@ -539,72 +539,77 @@ class AvatarHistoryService:
                 except OSError:
                     pass
 
-    def _process_job(self, job: _DownloadJob) -> None:
+    def cache_record(self, user_id: str, avatar_key: str, source_url: str) -> str:
+        """缓存单条历史头像记录到本地并返回结果状态：hit_disk / downloaded / failed / stopped。"""
         if self._stop_event.is_set():
-            return
-        existing_rel = self._find_existing_cached_relpath(job.avatar_key)
+            return 'stopped'
+        existing_rel = self._find_existing_cached_relpath(avatar_key)
         if existing_rel:
-            self._clear_failure(job.user_id, job.avatar_key)
+            self._clear_failure(user_id, avatar_key)
             self.data_service.mark_user_avatar_cache_result(
-                job.user_id,
-                job.avatar_key,
+                user_id,
+                avatar_key,
                 local_path=existing_rel,
                 fetch_status=FETCH_STATUS_CACHED,
             )
-            return
+            return 'hit_disk'
 
         fetch_fn = self._downloader if self._downloader is not None else self._default_download
         try:
-            result = fetch_fn(job.source_url)
+            result = fetch_fn(source_url)
         except Exception as exc:
-            logger.debug(f"下载用户头像失败（已降级远端链接）: user_id={job.user_id}, error={exc}")
+            logger.debug(f"下载用户头像失败（已降级远端链接）: user_id={user_id}, error={exc}")
             result = None
 
         if self._stop_event.is_set():
-            return
+            return 'stopped'
 
         if not result or not isinstance(result, tuple) or len(result) != 2:
-            self._record_failure(job.user_id, job.avatar_key, job.source_url)
+            self._record_failure(user_id, avatar_key, source_url)
             self.data_service.mark_user_avatar_cache_result(
-                job.user_id,
-                job.avatar_key,
+                user_id,
+                avatar_key,
                 fetch_status=FETCH_STATUS_FAILED,
             )
-            return
+            return 'failed'
 
         content_type, payload = result
         ext = _detect_image_extension(content_type, payload, max_bytes=self.max_bytes)
         if ext is None:
-            self._record_failure(job.user_id, job.avatar_key, job.source_url)
+            self._record_failure(user_id, avatar_key, source_url)
             self.data_service.mark_user_avatar_cache_result(
-                job.user_id,
-                job.avatar_key,
+                user_id,
+                avatar_key,
                 fetch_status=FETCH_STATUS_FAILED,
             )
-            return
+            return 'failed'
 
         try:
-            rel_path = self._write_atomic(job.avatar_key, ext, bytes(payload))
+            rel_path = self._write_atomic(avatar_key, ext, bytes(payload))
         except OSError as exc:
-            logger.warning(f"写入本地头像缓存失败: key={job.avatar_key[:8]}, error={exc}")
-            self._record_failure(job.user_id, job.avatar_key, job.source_url)
+            logger.warning(f"写入本地头像缓存失败: key={avatar_key[:8]}, error={exc}")
+            self._record_failure(user_id, avatar_key, source_url)
             self.data_service.mark_user_avatar_cache_result(
-                job.user_id,
-                job.avatar_key,
+                user_id,
+                avatar_key,
                 fetch_status=FETCH_STATUS_FAILED,
             )
-            return
+            return 'failed'
 
         if self._stop_event.is_set():
-            return
+            return 'stopped'
 
-        self._clear_failure(job.user_id, job.avatar_key)
+        self._clear_failure(user_id, avatar_key)
         self.data_service.mark_user_avatar_cache_result(
-            job.user_id,
-            job.avatar_key,
+            user_id,
+            avatar_key,
             local_path=rel_path,
             fetch_status=FETCH_STATUS_CACHED,
         )
+        return 'downloaded'
+
+    def _process_job(self, job: _DownloadJob) -> None:
+        self.cache_record(job.user_id, job.avatar_key, job.source_url)
 
     def _worker_loop(self) -> None:
         while True:

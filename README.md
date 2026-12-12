@@ -20,7 +20,7 @@
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-860%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="860 Tests" /></a>
+  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-861%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="861 Tests" /></a>
 </p>
 
 <p>
@@ -73,8 +73,8 @@
       覆盖近 7 天至自定义日期范围，支持 URL 深链直达（<code>?live_id=...&amp;range=...&amp;session_id=...</code>）。场均收入与场均点赞分别剔除各自零值场次，场均时长按含开播时间的场次计算。350 毫秒防抖搜索支持空白昵称与抖音号，用户卡片可切换当场与历史双维度档案，自动去重存档历史头像到本地并汇总曾用名。
     </td>
     <td width="50%" valign="top">
-      <strong>本地打包前端与 860 项自动化测试</strong><br />
-      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 34 个测试文件共 860 个 pytest 用例。
+      <strong>本地打包前端与 861 项自动化测试</strong><br />
+      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 34 个测试文件共 861 个 pytest 用例。
     </td>
   </tr>
 </table>
@@ -223,7 +223,7 @@ cp .env.example .env
 
 ## 测试与质量保证
 
-项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **34 个测试文件、860 个 pytest 用例**。
+项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **34 个测试文件、861 个 pytest 用例**。
 
 > [!CAUTION]
 > `tests/.env.test` 默认连接 `localhost:3307` 上的独立测试库 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 8 张业务表，切勿将其指向包含真实数据的数据库。
