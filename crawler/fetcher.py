@@ -20,6 +20,7 @@ import string
 import threading
 import time
 import urllib.parse
+from dataclasses import dataclass
 from functools import lru_cache
 
 import requests
@@ -51,6 +52,49 @@ _RETIRED_JS_CONTEXTS = []
 _STATUS_PROBE_LOCK = threading.Lock()
 _LAST_STATUS_PROBE_AT = 0.0
 STATUS_PROBE_MIN_INTERVAL = 1.5
+
+
+@dataclass(frozen=True)
+class LiveDetection:
+    room_id: str
+    detected_at: float
+    source: str
+    platform_start_at: float | None = None
+    anchor_name: str | None = None
+    anchor_id: str | None = None
+
+    def is_fresh(self):
+        return 0 <= time.time() - self.detected_at <= 15
+
+
+def _page_room(html):
+    """只信任与页面场次号同一个对象中的状态。"""
+    text = html.replace(r'\"', '"')
+    match = re.search(r'"roomId"\s*:\s*"([1-9][0-9]*)"', text)
+    if not match:
+        return None, False
+    room_id = match.group(1)
+    start = text.rfind('{', 0, match.start())
+    if start >= 0:
+        try:
+            room, _ = json.JSONDecoder().raw_decode(text, start)
+            if room.get('roomId') == room_id and room.get('status_str') in ('2', 2):
+                return room_id, True
+        except (ValueError, RecursionError):
+            pass
+    return room_id, False
+
+
+def _platform_start(data, room_id, now):
+    rooms = data.get('data')
+    if isinstance(rooms, list):
+        for room in rooms:
+            if not isinstance(room, dict) or str(room.get('id_str') or room.get('id')) != room_id:
+                continue
+            value = room.get('start_time')
+            if isinstance(value, int) and 1_000_000_000 <= value <= now:
+                return value
+    return None
 
 
 def _throttle_status_probe():
@@ -268,6 +312,8 @@ class DouyinLiveWebFetcher:
         self.abogus_file = abogus_file
         self.__ttwid = None
         self.__room_id = None
+        self.live_detection = None
+        self._page_live_at = None
         self._cached_anchor_name = None  # 缓存主播名字
         self._cached_anchor_id = None    # 缓存主播ID
         self.session = requests.Session()
@@ -454,15 +500,14 @@ class DouyinLiveWebFetcher:
             self.__room_id = None
             return None
         else:
-            match = re.search(r'roomId\\":\\"(\d+)\\"', response.text)
-            if match is None or len(match.groups()) < 1:
+            self.__room_id, page_live = _page_room(response.text)
+            self._page_live_at = time.time() if page_live else None
+            if not self.__room_id:
                 self.log.warning("No match found for roomId, 直播间可能已结束")
                 # 设置缓存为 None，避免重复请求
                 self.status_error_message = "无法获取直播间信息，等待重试..."
                 self.__room_id = None
                 return None
-
-            self.__room_id = match.group(1)
 
             return self.__room_id
 
@@ -600,7 +645,34 @@ class DouyinLiveWebFetcher:
         url = urllib.parse.urlencode(url_params)
         return _call_js(self.abogus_file, "get_ab", url, self.user_agent)
 
+    def adopt_detection(self, detection: LiveDetection):
+        self.live_detection = detection
+        self.__room_id = detection.room_id
+        self._cached_anchor_name = detection.anchor_name
+        self._cached_anchor_id = detection.anchor_id
+        self.status_error_message = None
+
+    def reset_probe(self):
+        self.live_detection = None
+        self.__room_id = None
+        self._page_live_at = None
+        self._cached_anchor_name = self._cached_anchor_id = None
+
     def get_room_status(self):
+        self.live_detection = None
+        status = self._enter_status()
+        page_time, self._page_live_at = self._page_live_at, None
+        if status is not True and page_time and self.__room_id:
+            detection = LiveDetection(
+                self.__room_id, page_time, 'page', anchor_name=self._cached_anchor_name,
+                anchor_id=self._cached_anchor_id)
+            if detection.is_fresh():
+                self.adopt_detection(detection)
+                return True
+            return None
+        return status
+
+    def _enter_status(self):
         """
         获取直播间开播状态:
         room_status: 2 直播已结束
@@ -689,15 +761,19 @@ class DouyinLiveWebFetcher:
                 if user_id and not self._cached_anchor_id:
                     self._cached_anchor_id = user_id
 
-                is_live = room_status == 0
-                status_text = '正在直播' if is_live else '已结束'
-                self.log.debug(f"【{nickname or '未知主播'}】[{user_id or '未知ID'}]直播间：{status_text}")
-                return is_live
-            else:
-                # 没有 user 信息，但可以根据 room_status 判断
-                is_live = room_status == 0
-                self.log.debug(f"直播间状态：{'正在直播' if is_live else '已结束'}")
-                return is_live
+            fresh_id = str(data.get('enter_room_id') or '')
+            if room_status != 0:
+                if self._page_live_at and fresh_id and fresh_id != self.__room_id:
+                    self._page_live_at = None
+                    self.status_error_message = "直播场次号不一致，等待复查..."
+                    return None
+                return False
+            room_id = fresh_id if re.fullmatch(r'[1-9][0-9]*', fresh_id) else self.__room_id
+            now = time.time()
+            self.adopt_detection(LiveDetection(
+                room_id, now, 'enter', _platform_start(data, room_id, now),
+                self._cached_anchor_name, self._cached_anchor_id))
+            return True
 
         except Exception as e:
             if isinstance(e, requests.exceptions.RequestException):
