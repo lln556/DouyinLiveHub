@@ -20,7 +20,7 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-877%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="877 Tests" /></a>
+  <a href="#testing-and-quality"><img src="https://img.shields.io/badge/Tests-896%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="896 Tests" /></a>
 </p>
 
 <p>
@@ -73,8 +73,8 @@ Built with Python, Flask, Socket.IO, Protobuf, and MySQL 8 via Docker Compose fo
       Filter from 7 days to custom dates with shareable deep links (<code>?live_id=...&amp;range=...&amp;session_id=...</code>). Per-session income and like averages exclude zero-value sessions from their denominators, while average duration uses only sessions with a start time. Debounced 350 ms fuzzy search finds nicknames, IDs, or blank nicknames, and user cards toggle between live and historical scopes with deduplicated local avatar history and aggregated former nicknames.
     </td>
     <td width="50%" valign="top">
-      <strong>Vendored frontend and 877 automated tests</strong><br />
-      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 35 test files containing 877 pytest cases.
+      <strong>Vendored frontend and 896 automated tests</strong><br />
+      Vue, pruned Tailwind CSS, ECharts, and Socket.IO ship locally under <code>static/vendor/</code> with Gzip compression and cache headers. Includes <code>/login</code> authentication, runtime HTTP/SOCKS5 proxy settings, web retention controls, and 35 test files containing 896 pytest cases.
     </td>
   </tr>
 </table>
@@ -223,20 +223,26 @@ cp .env.example .env
 
 ## Live detection
 
+Each monitor keeps the latest numeric room ID from the live page or enter response in memory. While the ID is fresh, the monitor checks Reflow first. It connects immediately only when Reflow confirms that the same ID is live. The cache stores no cookies or live status and clears on restart.
+
+A broadcaster can start a new session while the previous ID still shows an ended stream. If Reflow reports an ended stream, returns a different ID, times out, or sends an invalid response, the monitor checks the page and, if needed, enter in the same cycle. These checks refresh the ID. A Reflow miss adds one request and cannot end a session on its own.
+
 The monitor passes the newly confirmed room ID to the WebSocket connection. The cookie pool still selects credentials for each connection. When a status check fails or returns an empty response, the monitor retries after 3 seconds and then 5 seconds before resuming the regular interval. Failed checks do not count as evidence that a stream ended.
 
 | Setting | Purpose |
 | --- | --- |
 | `MONITOR_STATUS_POLL_INTERVAL` | Regular polling interval in seconds. The default is 60 seconds. The example configuration sets 90 seconds. |
 | `MONITOR_PEAK_POLL_INTERVAL` | Polling interval around typical start times. Defaults to 12 seconds. Set to 0 to disable the speedup. |
+| `MONITOR_REFLOW_ENABLED` | Defaults to `True`. Set to `False` to use only the page and enter checks. |
+| `MONITOR_REFLOW_CACHE_TTL` | Room ID cache lifetime in seconds. Defaults to 300. Set to 0 to disable caching and Reflow. |
 
 When polling starts, the monitor reads the room's last 30 sessions. If streams began within 30 minutes of the current time of day on at least two days in the past 14 days, it uses the shorter interval. This increases request volume during those periods. Network latency, jitter, and staggering across rooms affect the actual interval.
 
-The `ws_open` and `first_message` events in `system_events` store the platform start time, detection time, connection time, and first nonempty message time in `event_data` as Unix seconds. Unknown platform start times stay null. Session statistics still start when the monitor creates the local session.
+The `ws_open` and `first_message` events in `system_events` store the platform start time, detection time, connection time, and first nonempty message time in `event_data` as Unix seconds. The `source` field identifies which check confirmed the stream as live (`reflow`, `page`, or `enter`). Unknown platform start times stay null. Session statistics still start when the monitor creates the local session.
 
 ## Testing and quality
 
-The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **35 test files and 877 pytest cases**.
+The repository includes unit, API integration, and Playwright browser E2E tests. At the current commit, the suite contains **35 test files and 896 pytest cases**.
 
 > [!CAUTION]
 > `tests/.env.test` targets an isolated `douyin_live_test` database on `localhost:3307` (separate from the default Compose MySQL mapping on `127.0.0.1:3306`). `tests/conftest.py` truncates all 8 application tables before every test, so never point it at a database holding real records.

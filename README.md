@@ -20,7 +20,7 @@
   <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-3.0%2B-0F172A?style=flat-square&logo=flask&logoColor=white" alt="Flask 3.0+" /></a>
   <a href="https://docs.docker.com/compose/"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
   <a href="https://www.mysql.com/"><img src="https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white" alt="MySQL 8.0" /></a>
-  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-877%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="877 Tests" /></a>
+  <a href="#测试与质量保证"><img src="https://img.shields.io/badge/Tests-896%20cases-10B981?style=flat-square&logo=pytest&logoColor=white" alt="896 Tests" /></a>
 </p>
 
 <p>
@@ -73,8 +73,8 @@
       覆盖近 7 天至自定义日期范围，支持 URL 深链直达（<code>?live_id=...&amp;range=...&amp;session_id=...</code>）。场均收入与场均点赞分别剔除各自零值场次，场均时长按含开播时间的场次计算。350 毫秒防抖搜索支持空白昵称与抖音号，用户卡片可切换当场与历史双维度档案，自动去重存档历史头像到本地并汇总曾用名。
     </td>
     <td width="50%" valign="top">
-      <strong>本地打包前端与 877 项自动化测试</strong><br />
-      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 35 个测试文件共 877 个 pytest 用例。
+      <strong>本地打包前端与 896 项自动化测试</strong><br />
+      Vue、裁剪版 Tailwind CSS、ECharts 与 Socket.IO 均打包在 <code>static/vendor/</code> 并开启 Gzip 缓存。支持 <code>/login</code> 登录保护、HTTP/SOCKS5 代理热配置、数据保留天数可视化设置，配备 35 个测试文件共 896 个 pytest 用例。
     </td>
   </tr>
 </table>
@@ -223,20 +223,26 @@ cp .env.example .env
 
 ## 开播检测
 
+每个监控房间单独在内存中保存最近一次从直播间页面或 enter 接口获取的场次号。缓存有效时，先用 Reflow 查询该场次。只有场次号匹配且状态明确为直播中，才直接发起连接。缓存里没有 Cookie 或直播状态，重启服务会清空缓存。
+
+主播换场后，旧场次可能仍显示已下播。Reflow 返回未开播、场次号不符、超时或响应异常时，程序在同一轮继续查询直播间页面，必要时调用 enter 并更新场次号。Reflow 的下播结果不会单独结束场次。快检未命中时会多一次请求。
+
 监控程序会把刚确认的场次号交给 WebSocket 连接使用。连接仍按 Cookie 池策略单独分配凭据。状态接口返回空响应或查询失败时，程序最多快速复查两次，分别等待 3 秒和 5 秒，持续失败后恢复常规间隔。查询失败不计入连续下播次数。
 
 | 配置 | 用途 |
 | --- | --- |
 | `MONITOR_STATUS_POLL_INTERVAL` | 常规轮询间隔，单位为秒。代码默认 60 秒，示例配置为 90 秒。 |
 | `MONITOR_PEAK_POLL_INTERVAL` | 常开播时段的间隔，默认 12 秒。设为 0 可关闭时段加速。 |
+| `MONITOR_REFLOW_ENABLED` | 默认 `True`。设为 `False` 仅使用页面和 enter 检测。 |
+| `MONITOR_REFLOW_CACHE_TTL` | 场次号缓存的有效期，默认 300 秒。设为 0 关闭缓存和快检。 |
 
 每次进入轮询时，系统读取该房间最近 30 场记录。如果近 14 天内至少有两天在当前时间前后 30 分钟内开播，就按较短间隔探测。网络耗时、随机抖动和跨房间错峰都会影响实际间隔。常开播时段内请求量会增加。
 
-`system_events` 中的 `ws_open` 和 `first_message` 事件在 `event_data` 中记录平台开播时间、检测时间、连接成功时间和首条非空消息时间，单位为 Unix 秒。无法确认的平台时间留空。场次统计仍从本地连接建场时开始。
+`system_events` 中的 `ws_open` 和 `first_message` 事件在 `event_data` 中记录平台开播时间、检测时间、连接成功时间和首条非空消息时间，单位为 Unix 秒。`source` 值为 `reflow`、`page` 或 `enter`，表示哪个来源确认了开播。无法确认的平台时间留空。场次统计仍从本地连接建场时开始。
 
 ## 测试与质量保证
 
-项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **35 个测试文件、877 个 pytest 用例**。
+项目包含单元测试、API 集成测试和 Playwright 浏览器 E2E 测试，当前提交涵盖 **35 个测试文件、896 个 pytest 用例**。
 
 > [!CAUTION]
 > `tests/.env.test` 默认连接 `localhost:3307` 上的独立测试库 `douyin_live_test`（不同于默认 `docker-compose.yml` 映射的 `127.0.0.1:3306`）。`tests/conftest.py` 会在每个测试前清空全部 8 张业务表，切勿将其指向包含真实数据的数据库。
