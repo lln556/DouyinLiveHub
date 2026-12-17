@@ -1,4 +1,3 @@
-"""按房间历史开播时段调整探测间隔。"""
 from datetime import timedelta
 
 import config

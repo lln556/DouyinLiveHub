@@ -1,4 +1,3 @@
-"""Offline playback of the status HTTP responses through the real room monitor."""
 import json
 import threading
 from datetime import datetime, timedelta
@@ -147,15 +146,28 @@ def test_connection_timing_ignores_empty_frames_and_records_only_first_message(r
     handler._fetcher.close()
 
 
-@pytest.mark.parametrize("status", [None, 2])
-def test_current_room_page_can_confirm_when_enter_is_missing_or_late(room, monkeypatch, status):
+def test_current_room_page_can_confirm_without_waiting_for_enter(room, monkeypatch):
     page = r'{\"roomId\":\"1111111111111111111\",\"status_str\":\"2\"}'
-    mock_status(monkeypatch, [status], page)
+    calls = mock_status(monkeypatch, [None], page)
     fetcher = DouyinLiveWebFetcher(room.live_id)
     try:
         assert fetcher.get_room_status() is True
+        assert not calls
         assert fetcher.live_detection.source == 'page'
         assert fetcher.live_detection.room_id == '1111111111111111111'
+    finally:
+        fetcher.close()
+
+
+def test_old_page_cannot_override_new_offline_status(room, monkeypatch):
+    page = r'{\"roomId\":\"1111111111111111111\",\"status_str\":\"2\"}'
+    mock_status(monkeypatch, [2], page)
+    fetcher = DouyinLiveWebFetcher(room.live_id)
+    try:
+        assert fetcher.room_id == '1111111111111111111'
+        fetcher._page_live_at -= 20
+        assert fetcher.get_room_status() is False
+        assert fetcher.live_detection is None
     finally:
         fetcher.close()
 

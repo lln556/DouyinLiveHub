@@ -68,7 +68,6 @@ class LiveDetection:
 
 
 def _page_room(html):
-    """只信任与页面场次号同一个对象中的状态。"""
     text = html.replace(r'\"', '"')
     match = re.search(r'"roomId"\s*:\s*"([1-9][0-9]*)"', text)
     if not match:
@@ -659,26 +658,13 @@ class DouyinLiveWebFetcher:
         self._cached_anchor_name = self._cached_anchor_id = None
 
     def get_room_status(self):
-        self.live_detection = None
-        status = self._enter_status()
-        page_time, self._page_live_at = self._page_live_at, None
-        if status is not True and page_time and self.__room_id:
-            detection = LiveDetection(
-                self.__room_id, page_time, 'page', anchor_name=self._cached_anchor_name,
-                anchor_id=self._cached_anchor_id)
-            if detection.is_fresh():
-                self.adopt_detection(detection)
-                return True
-            return None
-        return status
-
-    def _enter_status(self):
         """
         获取直播间开播状态:
         room_status: 2 直播已结束
         room_status: 0 直播进行中
         :return: True 表示正在直播, False 表示未开播, None 表示状态请求失败
         """
+        self.live_detection = None
         self.status_error_message = None
         try:
             _throttle_status_probe()
@@ -688,6 +674,13 @@ class DouyinLiveWebFetcher:
                 if not self.status_error_message:
                     self.status_error_message = "无法获取直播间信息，等待重试..."
                 return None
+
+            page_time, self._page_live_at = self._page_live_at, None
+            if page_time is not None:
+                detection = LiveDetection(self.__room_id, page_time, 'page')
+                if detection.is_fresh():
+                    self.adopt_detection(detection)
+                    return True
 
             # 添加防风控排队读取延迟
             if config.ANTI_DETECTION_ENABLED and config.ANTI_DETECTION_QUEUE_READ_DELAY > 0:
@@ -761,13 +754,9 @@ class DouyinLiveWebFetcher:
                 if user_id and not self._cached_anchor_id:
                     self._cached_anchor_id = user_id
 
-            fresh_id = str(data.get('enter_room_id') or '')
             if room_status != 0:
-                if self._page_live_at and fresh_id and fresh_id != self.__room_id:
-                    self._page_live_at = None
-                    self.status_error_message = "直播场次号不一致，等待复查..."
-                    return None
                 return False
+            fresh_id = str(data.get('enter_room_id') or '')
             room_id = fresh_id if re.fullmatch(r'[1-9][0-9]*', fresh_id) else self.__room_id
             now = time.time()
             self.adopt_detection(LiveDetection(

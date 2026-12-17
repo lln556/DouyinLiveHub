@@ -126,7 +126,6 @@ class WebDouyinLiveFetcher:
         self.max_viewer_count = 0  # 峰值观看人数
         self.anchor_name = None  # 主播名称
 
-        # Cookie 被动测活信号（内存时间戳，不入库）
         self.ws_open_time = None    # WebSocket 连接建立时间
         self.first_message_time = None
         self.last_chat_time = None  # 最近一条弹幕时间
@@ -209,8 +208,7 @@ class WebDouyinLiveFetcher:
     def status_error_message(self):
         return getattr(self._fetcher, "status_error_message", None)
 
-
-    def _record_opening_event(self, event_type, message):
+    def _record_opening_event(self, event_type, message, session_id):
         try:
             detection = self._fetcher.live_detection
             if not isinstance(detection, LiveDetection):
@@ -223,7 +221,7 @@ class WebDouyinLiveFetcher:
                     'detected_at': detection.detected_at,
                     'ws_open_at': self.ws_open_time,
                     'first_message_at': self.first_message_time,
-                    'session_id': self.current_session_id,
+                    'session_id': session_id,
                 })
         except Exception as exc:
             self.log.warning(f"开播计时写入失败: {type(exc).__name__}")
@@ -249,6 +247,7 @@ class WebDouyinLiveFetcher:
                 first = getattr(self, 'ws_open_time', None) is not None and self.first_message_time is None
                 if first:
                     self.first_message_time = time.time()
+                    opening_session_id = self.current_session_id
                 for msg in response.messages_list:
                     method = msg.method
                     self._fetcher.record_websocket_method(method)
@@ -274,7 +273,7 @@ class WebDouyinLiveFetcher:
                     except Exception as e:
                         self.log.error(f"处理消息出错 [method={method}]: {e}")
                 if first:
-                    self._record_opening_event('first_message', '收到首条直播间消息')
+                    self._record_opening_event('first_message', '收到首条直播间消息', opening_session_id)
         except Exception as e:
             self.log.error(f"解析消息出错: {e}")
 
@@ -962,7 +961,7 @@ class WebDouyinLiveFetcher:
                         # 数据库锁可能发现另一连接已建场；此时仍是续接。
                         self._restore_session_data(new_session)
         data_service.update_live_room_status(self.live_id, 'monitoring')
-        self._record_opening_event('ws_open', '直播间连接已建立')
+        self._record_opening_event('ws_open', '直播间连接已建立', self.current_session_id)
         self._emit_room_stats_throttled()
 
     def _wsOnError(self, ws, error):
