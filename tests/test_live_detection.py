@@ -1,8 +1,10 @@
 import json
 import threading
+import time
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 import requests
@@ -18,6 +20,7 @@ from ws_handlers.handlers import WebDouyinLiveFetcher
 @pytest.fixture(autouse=True)
 def clean_db(monkeypatch):
     monkeypatch.setattr(config, 'ANTI_DETECTION_ENABLED', False)
+    monkeypatch.setattr(config, 'MONITOR_REFLOW_ENABLED', False)
     monkeypatch.setattr(config, 'MONITOR_STATUS_POLL_INTERVAL', 90)
     monkeypatch.setattr(config, 'DOUYIN_COOKIE', 'ttwid=fixture')
     monkeypatch.setattr(DouyinLiveWebFetcher, 'get_ac_nonce', lambda self: 'nonce')
@@ -281,3 +284,151 @@ def test_platform_time_requires_matching_session(room, monkeypatch, room_id, exp
         assert core.live_detection.platform_start_at == expected
     finally:
         core.close()
+
+
+OLD_ID = '1111111111111111111'
+NEW_ID = '2222222222222222222'
+
+
+@pytest.fixture
+def reflow_http(monkeypatch, room):
+    monkeypatch.setattr(config, 'MONITOR_REFLOW_ENABLED', True)
+    monkeypatch.setattr(config, 'MONITOR_REFLOW_CACHE_TTL', 300)
+    traffic = SimpleNamespace(
+        page={'roomId': OLD_ID}, enter={'room_status': 2},
+        reflow={'data': {'room': {'id_str': OLD_ID, 'status': 2}}},
+        calls=[], probes=[], waits=[],
+    )
+
+    def send(session, request, **kwargs):
+        url = urlparse(request.url)
+        response = requests.Response()
+        response.status_code = 200
+        if url.path == '/webcast/room/reflow/info/':
+            traffic.calls.append('reflow')
+            traffic.probes.append((request, kwargs))
+            if isinstance(traffic.reflow, Exception):
+                raise traffic.reflow
+            if isinstance(traffic.reflow, int):
+                response.status_code = traffic.reflow
+            payload = traffic.reflow
+        elif url.path == '/webcast/room/web/enter/':
+            traffic.calls.append('enter')
+            payload = {'data': traffic.enter}
+        else:
+            traffic.calls.append('page')
+            payload = traffic.page
+        response._content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+        return response
+
+    def wait(delay):
+        traffic.waits.append(delay)
+        if len(traffic.waits) == 1:
+            traffic.page = {'roomId': NEW_ID, 'status_str': '2'}
+        return len(traffic.waits) > 1
+
+    monkeypatch.setattr(requests.Session, 'send', send)
+    monkeypatch.setattr(room.shutdown_event, 'wait', wait)
+    return traffic
+
+
+def test_reflow_hit_reaches_socket_without_web_credentials(room, reflow_http, monkeypatch):
+    http = reflow_http
+    pool = Mock()
+    pool.acquire.side_effect = lambda purpose, live_id: SimpleNamespace(
+        cookie_id=purpose, cookie=f'ttwid={purpose}-{pool.acquire.call_count}',
+        proxy_url='http://127.0.0.1:9876', user_agent='probe-test')
+    room.manager.cookie_pool = pool
+    opened = []
+
+    def start(core):
+        opened.append((core.room_id, core.live_detection.source, core.douyin_cookie))
+        room.shutdown_event.set()
+
+    monkeypatch.setattr(DouyinLiveWebFetcher, 'start', start)
+    room._monitor_loop()
+    assert len(opened) == 1
+    assert opened[0][:2] == (OLD_ID, 'reflow')
+    assert opened[0][2].startswith('ttwid=room_connect')
+    assert http.calls[-1] == 'reflow'
+    assert len(http.probes) == 1
+    request, options = http.probes[0]
+    url = urlparse(request.url)
+    assert url.scheme == 'https' and url.hostname == 'webcast.amemv.com'
+    query = parse_qs(url.query)
+    assert query['room_id'] == query['room_id_str'] == [OLD_ID]
+    assert 'Cookie' not in request.headers and 'Authorization' not in request.headers
+    assert options['proxies']['https'] == 'http://127.0.0.1:9876'
+    assert options['allow_redirects'] is False
+    assert options['timeout']
+
+
+@pytest.mark.parametrize('result', [
+    requests.Timeout(), 429, b'<html></html>', {}, {'data': {'room': None}},
+    {'status_code': 1, 'data': {'room': {'id_str': OLD_ID, 'status': 2}}},
+    {'data': {'room': {'id_str': OLD_ID, 'status': 4}}},
+    {'data': {'room': {'id_str': NEW_ID, 'status': 2}}},
+    {'data': {'room': {'id_str': OLD_ID, 'id': int(NEW_ID), 'status': 2}}},
+    {'data': {'room': {'status': 2}}},
+    {'data': {'room': {'id_str': OLD_ID, 'status': '2'}}},
+])
+def test_reflow_miss_finds_new_session_in_same_cycle(room, reflow_http, result):
+    http = reflow_http
+    http.reflow = result
+    assert room._poll_room_status()
+    assert http.calls == ['page', 'enter', 'reflow', 'page']
+    assert http.waits == [90]
+    assert room._pending_detection.room_id == NEW_ID
+    assert room._pending_detection.source == 'page'
+    assert room.offline_check_count == 1
+
+
+@pytest.mark.parametrize('enabled,ttl', [(False, 300), (True, 0), (True, 1)])
+def test_expired_or_disabled_cache_goes_straight_to_page(room, reflow_http, monkeypatch, enabled, ttl):
+    monkeypatch.setattr(config, 'MONITOR_REFLOW_ENABLED', enabled)
+    monkeypatch.setattr(config, 'MONITOR_REFLOW_CACHE_TTL', ttl)
+    real_clock = time.monotonic
+    monkeypatch.setattr(time, 'monotonic', lambda: real_clock() + 2 * len(reflow_http.waits))
+    assert room._poll_room_status()
+    assert reflow_http.calls == ['page', 'enter', 'page']
+    assert room._pending_detection.room_id == NEW_ID
+
+
+def test_reflow_negative_cannot_confirm_end_when_web_is_unknown(room, reflow_http, monkeypatch):
+    http = reflow_http
+    http.reflow = {'data': {'room': {'id_str': OLD_ID, 'status': 4}}}
+
+    def wait(delay):
+        http.waits.append(delay)
+        http.enter = {}
+        return len(http.waits) == 2
+
+    monkeypatch.setattr(room.shutdown_event, 'wait', wait)
+    assert not room._poll_room_status()
+    assert http.calls == ['page', 'enter', 'reflow', 'page', 'enter']
+    assert http.waits == [90, 3]
+    assert room.offline_check_count == 1
+
+
+def test_reflow_switches_to_new_id_and_stays_isolated_per_monitor(room, reflow_http, monkeypatch):
+    http = reflow_http
+    http.reflow = {'data': {'room': {'id_str': OLD_ID, 'status': 4}}}
+
+    def wait(delay):
+        http.waits.append(delay)
+        if len(http.waits) == 1:
+            http.enter = {'room_status': 2, 'enter_room_id': NEW_ID}
+        else:
+            http.reflow = {'data': {'room': {'id_str': NEW_ID, 'status': 2}}}
+        return len(http.waits) >= 3
+
+    monkeypatch.setattr(room.shutdown_event, 'wait', wait)
+    assert room._poll_room_status()
+    assert [parse_qs(urlparse(r.url).query)['room_id'][0] for r, _ in http.probes] == [OLD_ID, NEW_ID]
+    assert room._pending_detection.room_id == NEW_ID
+    for name in ('another_room', room.live_id):
+        other = MonitoredRoom(name, room.manager)
+        monkeypatch.setattr(other.shutdown_event, 'wait', lambda delay: True)
+        assert not other._poll_room_status()
+        assert http.calls[-2:] == ['page', 'enter']
+    assert len(http.probes) == 2
