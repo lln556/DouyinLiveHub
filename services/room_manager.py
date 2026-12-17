@@ -8,7 +8,9 @@ from collections import deque
 from typing import Dict, Optional
 
 import config
+from crawler.reflow import RoomIdCache
 from services.data_service import DataService
+from services.live_poll import LivePollSchedule
 from models.database import LiveRoom, get_china_now
 from utils.logger import get_logger
 from utils import apply_jitter
@@ -31,6 +33,8 @@ class MonitoredRoom:
         self.socketio = socketio
 
         self.fetcher = None  # WebDouyinLiveFetcher实例
+        self._pending_detection = None
+        self.room_id_cache = RoomIdCache()
         self.thread = None  # 监控线程
         self.shutdown_event = threading.Event()  # 关闭事件
         self.lifecycle_lock = threading.Lock()  # 保护启动/停止生命周期，避免重复启动线程
@@ -88,6 +92,8 @@ class MonitoredRoom:
     def stop(self, manual: bool = True):
         """停止监控"""
         self.shutdown_event.set()
+        self._pending_detection = None
+        self.room_id_cache.clear()
 
         # 停止 fetcher（如果存在且已启动）
         # 检查 fetcher 是否已初始化并尝试安全停止
@@ -190,19 +196,23 @@ class MonitoredRoom:
             pool.release_room(self.live_id)
         self.cookie_id = None
 
-    def _create_temp_fetcher(self, purpose: str = 'status_poll'):
+    def _create_temp_fetcher(self, purpose: str = 'status_poll', previous=None):
         from crawler import DouyinLiveWebFetcher
 
         lease = self._acquire_cookie_lease(purpose)
-        if lease is None:
-            return DouyinLiveWebFetcher(self.live_id)
-        kwargs = {'douyin_cookie': lease.cookie}
-        if lease.user_agent:
-            kwargs['user_agent'] = lease.user_agent
-        if lease.proxy_url:
-            kwargs['proxy_enabled'] = True
-            kwargs['proxy_url'] = lease.proxy_url
-        return DouyinLiveWebFetcher(self.live_id, **kwargs)
+        cookie = lease.cookie if lease else config.DOUYIN_COOKIE
+        user_agent = lease.user_agent if lease and lease.user_agent else config.WS_USER_AGENT
+        proxy = lease.proxy_url if lease and lease.proxy_url else config.get_proxy_url()
+        enabled = True if lease and lease.proxy_url else config.PROXY_ENABLED
+        if (previous is not None
+                and previous.douyin_cookie == cookie and previous.user_agent == user_agent
+                and previous.proxy_enabled == enabled and previous.proxy_url == proxy):
+            previous.reset_probe()
+            return previous
+        return DouyinLiveWebFetcher(
+            self.live_id, douyin_cookie=cookie, user_agent=user_agent,
+            proxy_enabled=enabled, proxy_url=proxy,
+            room_id_cache=self.room_id_cache)
 
     def _monitor_loop(self):
         """监控循环（支持自动重连）"""
@@ -211,7 +221,7 @@ class MonitoredRoom:
         try:
             while not self.shutdown_event.is_set():
                 try:
-                    # 创建新的fetcher实例（启用 Cookie 池时按策略分配凭证）
+                    detection, self._pending_detection = self._pending_detection, None
                     lease = self._acquire_cookie_lease('room_connect')
                     if lease is not None:
                         self.cookie_id = lease.cookie_id
@@ -240,8 +250,11 @@ class MonitoredRoom:
                             self
                         )
 
-                    # 获取房间状态，只有在直播时才继续连接
-                    is_live = self.fetcher.get_room_status()
+                    if detection and detection.is_fresh():
+                        self.fetcher._fetcher.adopt_detection(detection)
+                        is_live = True
+                    else:
+                        is_live = self.fetcher.get_room_status()
 
                     # 在耗时操作后再次检查停止信号，防止覆盖 stop() 写入的状态
                     if self.shutdown_event.is_set():
@@ -430,6 +443,8 @@ class MonitoredRoom:
                     else:
                         break
         finally:
+            self._pending_detection = None
+            self.room_id_cache.clear()
             if not self._has_been_replaced():
                 self._release_cookie_binding()
             # 线程退出时确保状态正确，防止竞争条件导致状态残留
@@ -456,91 +471,93 @@ class MonitoredRoom:
         轮询直播间状态，等待主播开播（无限轮询直到开播或手动停止）
         :return: True 表示检测到开播，False 表示被手动停止
         """
-        from crawler import DouyinLiveWebFetcher
-
+        self._pending_detection = None
+        schedule = LivePollSchedule(self.manager.data_service, self.live_id)
         logger.info(f"房间 {self.live_id} 开始轮询直播状态（等待主播开播）")
 
         poll_count = 0
         confirmed_offline = bool(initial_confirmed_offline)
         consecutive_failures = 0
 
-        while not self.shutdown_event.is_set():
-            temp_fetcher = None
-            try:
-                # 创建临时 fetcher 用于检测状态（启用 Cookie 池时按策略轮询）
-                temp_fetcher = self._create_temp_fetcher('status_poll')
-                is_live = temp_fetcher.get_room_status()
-                if self.shutdown_event.is_set():
-                    return False
-
-                # 状态接口已缓存的身份信息可以直接复用；不额外发起失败状态的网络探测。
-                if is_live is True or getattr(temp_fetcher, '_cached_anchor_name', None) or getattr(temp_fetcher, '_cached_anchor_id', None):
-                    anchor_info = temp_fetcher.anchor_info
+        temp_fetcher = None
+        try:
+            while not self.shutdown_event.is_set():
+                try:
+                    previous = temp_fetcher
+                    temp_fetcher = self._create_temp_fetcher('status_poll', previous)
+                    if previous is not None and previous is not temp_fetcher:
+                        previous.close()
+                    is_live = temp_fetcher.get_room_status()
                     if self.shutdown_event.is_set():
                         return False
-                    if anchor_info:
-                        updates = {key: anchor_info[key] for key in ('anchor_name', 'anchor_id') if anchor_info.get(key)}
-                        if updates:
-                            self.manager.data_service.update_live_room(self.live_id, **updates)
-                            if updates.get('anchor_name'):
-                                self.anchor_name = updates['anchor_name']
 
-                # get_room_status 返回 True 表示正在直播
-                if is_live is True:
-                    consecutive_failures = 0
-                    logger.info(f"房间 {self.live_id} 检测到正在直播，准备连接")
-                    self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        '检测到开播，准备连接...'
-                    )
-                    self.manager.data_service.log_system_event(
-                        self.live_id,
-                        'detected',
-                        '检测到主播开播，准备重新连接',
-                        anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None
-                    )
-                    return True
-                elif is_live is False:
-                    confirmed_offline = True
-                    consecutive_failures = 0
-                    self.check_and_end_session_if_offline("轮询确认主播未开播")
-                    poll_count += 1
-                    error_msg = '主播未开播，等待开播中...'
-                    self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        error_msg
-                    )
-                    logger.debug(f"房间 {self.live_id} 未开播，继续等待... (第{poll_count}次检测)")
-                else:
-                    poll_count += 1
-                    consecutive_failures += 1
-                    if confirmed_offline and consecutive_failures < 3:
-                        error_msg = '主播未开播，等待开播中...'
-                        logger.debug(f"房间 {self.live_id} 等待开播期间状态探测暂时失败 (连续{consecutive_failures}次)")
-                    else:
-                        error_msg = (
-                            temp_fetcher.status_error_message
-                            or "直播间状态检测失败，等待重试..."
+                    # 状态接口已缓存的身份信息可以直接复用；不额外发起失败状态的网络探测。
+                    if getattr(temp_fetcher, '_cached_anchor_name', None) or getattr(temp_fetcher, '_cached_anchor_id', None):
+                        anchor_info = temp_fetcher.anchor_info
+                        if self.shutdown_event.is_set():
+                            return False
+                        if anchor_info:
+                            updates = {key: anchor_info[key] for key in ('anchor_name', 'anchor_id') if anchor_info.get(key)}
+                            if updates:
+                                self.manager.data_service.update_live_room(self.live_id, **updates)
+                                if updates.get('anchor_name'):
+                                    self.anchor_name = updates['anchor_name']
+
+                    # get_room_status 返回 True 表示正在直播
+                    if is_live is True:
+                        self._pending_detection = getattr(temp_fetcher, 'live_detection', None)
+                        logger.info(f"房间 {self.live_id} 检测到正在直播，准备连接")
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id,
+                            'offline',
+                            '检测到开播，准备连接...'
                         )
-                        logger.debug(f"房间 {self.live_id} 状态检测失败，继续等待... (第{poll_count}次检测)")
-                    self.manager.data_service.update_live_room_status(
-                        self.live_id,
-                        'offline',
-                        error_msg
-                    )
+                        self.manager.data_service.log_system_event(
+                            self.live_id,
+                            'detected',
+                            '检测到主播开播，准备重新连接',
+                            anchor_name=self.anchor_name if hasattr(self, 'anchor_name') else None
+                        )
+                        return True
+                    elif is_live is False:
+                        confirmed_offline = True
+                        consecutive_failures = 0
+                        self.check_and_end_session_if_offline("轮询确认主播未开播")
+                        poll_count += 1
+                        error_msg = '主播未开播，等待开播中...'
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id,
+                            'offline',
+                            error_msg
+                        )
+                        logger.debug(f"房间 {self.live_id} 未开播，继续等待... (第{poll_count}次检测)")
+                    else:
+                        poll_count += 1
+                        consecutive_failures += 1
+                        if confirmed_offline and consecutive_failures < 3:
+                            error_msg = '主播未开播，等待开播中...'
+                            logger.debug(f"房间 {self.live_id} 等待开播期间状态探测暂时失败 (连续{consecutive_failures}次)")
+                        else:
+                            error_msg = (
+                                temp_fetcher.status_error_message
+                                or "直播间状态检测失败，等待重试..."
+                            )
+                            logger.debug(f"房间 {self.live_id} 状态检测失败，继续等待... (第{poll_count}次检测)")
+                        self.manager.data_service.update_live_room_status(
+                            self.live_id,
+                            'offline',
+                            error_msg
+                        )
 
-            except Exception as e:
-                logger.debug(f"房间 {self.live_id} 轮询状态时出错: {e}")
-            finally:
-                if temp_fetcher is not None:
-                    temp_fetcher.close()
+                except Exception as e:
+                    consecutive_failures += 1
+                    logger.debug(f"房间 {self.live_id} 轮询状态时出错: {e}")
 
-            # 等待指定间隔后再次检测（应用抖动）
-            poll_interval = apply_jitter(config.MONITOR_STATUS_POLL_INTERVAL)
-            if self.shutdown_event.wait(poll_interval):
-                return False
+                if self.shutdown_event.wait(schedule.next_delay(consecutive_failures)):
+                    return False
+        finally:
+            if temp_fetcher is not None:
+                temp_fetcher.close()
 
         # 被手动停止
         logger.info(f"房间 {self.live_id} 轮询被手动停止")

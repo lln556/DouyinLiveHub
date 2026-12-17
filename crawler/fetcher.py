@@ -20,12 +20,14 @@ import string
 import threading
 import time
 import urllib.parse
+from dataclasses import dataclass
 from functools import lru_cache
 
 import requests
 import websocket
 from py_mini_racer import MiniRacer
 
+from .reflow import RoomIdCache, normalize_room_id, probe_reflow
 from .signature import get__ac_signature
 from protobuf.douyin import *
 from urllib3.util.url import parse_url
@@ -51,6 +53,48 @@ _RETIRED_JS_CONTEXTS = []
 _STATUS_PROBE_LOCK = threading.Lock()
 _LAST_STATUS_PROBE_AT = 0.0
 STATUS_PROBE_MIN_INTERVAL = 1.5
+
+
+@dataclass(frozen=True)
+class LiveDetection:
+    room_id: str
+    detected_at: float
+    source: str
+    platform_start_at: float | None = None
+    anchor_name: str | None = None
+    anchor_id: str | None = None
+
+    def is_fresh(self):
+        return 0 <= time.time() - self.detected_at <= 15
+
+
+def _page_room(html):
+    text = html.replace(r'\"', '"')
+    match = re.search(r'"roomId"\s*:\s*"([1-9][0-9]*)"', text)
+    if not match:
+        return None, False
+    room_id = match.group(1)
+    start = text.rfind('{', 0, match.start())
+    if start >= 0:
+        try:
+            room, _ = json.JSONDecoder().raw_decode(text, start)
+            if room.get('roomId') == room_id and room.get('status_str') in ('2', 2):
+                return room_id, True
+        except (ValueError, RecursionError):
+            pass
+    return room_id, False
+
+
+def _platform_start(data, room_id, now):
+    rooms = data.get('data')
+    if isinstance(rooms, list):
+        for room in rooms:
+            if not isinstance(room, dict) or str(room.get('id_str') or room.get('id')) != room_id:
+                continue
+            value = room.get('start_time')
+            if isinstance(value, int) and 1_000_000_000 <= value <= now:
+                return value
+    return None
 
 
 def _throttle_status_probe():
@@ -250,7 +294,8 @@ class DouyinLiveWebFetcher:
         'WebcastEmojiChatMessage',
     }
 
-    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None, user_agent=None):
+    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None,
+                 douyin_cookie=None, user_agent=None, room_id_cache: RoomIdCache | None = None):
         """
         直播间弹幕抓取对象
         :param live_id: 直播间的直播id，打开直播间web首页的链接如：https://live.douyin.com/261378947940，
@@ -260,6 +305,7 @@ class DouyinLiveWebFetcher:
         :param proxy_url: 代理URL（None则从配置文件读取）
         :param douyin_cookie: 已登录 live.douyin.com 后取得的 Cookie（None则从配置文件读取）
         :param user_agent: 可选独立 User-Agent（None则使用全局默认配置）
+        :param room_id_cache: 可选单房间 room_id 缓存实例
         """
         # 默认JS文件路径
         if abogus_file is None:
@@ -268,6 +314,9 @@ class DouyinLiveWebFetcher:
         self.abogus_file = abogus_file
         self.__ttwid = None
         self.__room_id = None
+        self.room_id_cache = room_id_cache
+        self.live_detection = None
+        self._page_live_at = None
         self._cached_anchor_name = None  # 缓存主播名字
         self._cached_anchor_id = None    # 缓存主播ID
         self.session = requests.Session()
@@ -454,16 +503,16 @@ class DouyinLiveWebFetcher:
             self.__room_id = None
             return None
         else:
-            match = re.search(r'roomId\\":\\"(\d+)\\"', response.text)
-            if match is None or len(match.groups()) < 1:
+            self.__room_id, page_live = _page_room(response.text)
+            self._page_live_at = time.time() if page_live else None
+            if not self.__room_id:
                 self.log.warning("No match found for roomId, 直播间可能已结束")
                 # 设置缓存为 None，避免重复请求
                 self.status_error_message = "无法获取直播间信息，等待重试..."
                 self.__room_id = None
                 return None
 
-            self.__room_id = match.group(1)
-
+            self._remember_room_id(self.__room_id)
             return self.__room_id
 
     @property
@@ -600,6 +649,45 @@ class DouyinLiveWebFetcher:
         url = urllib.parse.urlencode(url_params)
         return _call_js(self.abogus_file, "get_ab", url, self.user_agent)
 
+    def _remember_room_id(self, room_id):
+        if self.room_id_cache is not None:
+            self.room_id_cache.set(room_id)
+
+    def _probe_reflow(self, room_id: str):
+        proxies = self.proxies if (self.proxy_enabled and self.proxies) else None
+        try:
+            hit = probe_reflow(
+                room_id,
+                user_agent=self.user_agent,
+                proxies=proxies,
+            )
+        except Exception as exc:
+            self.log.debug(f"Reflow 探测失败，回退常规状态检测: {type(exc).__name__}")
+            return None
+        if hit is None:
+            return None
+        return LiveDetection(
+            hit.room_id,
+            hit.detected_at,
+            'reflow',
+            hit.platform_start_at,
+            hit.anchor_name,
+            hit.anchor_id,
+        )
+
+    def adopt_detection(self, detection: LiveDetection):
+        self.live_detection = detection
+        self.__room_id = detection.room_id
+        self._cached_anchor_name = detection.anchor_name
+        self._cached_anchor_id = detection.anchor_id
+        self.status_error_message = None
+
+    def reset_probe(self):
+        self.live_detection = None
+        self.__room_id = None
+        self._page_live_at = None
+        self._cached_anchor_name = self._cached_anchor_id = None
+
     def get_room_status(self):
         """
         获取直播间开播状态:
@@ -607,15 +695,32 @@ class DouyinLiveWebFetcher:
         room_status: 0 直播进行中
         :return: True 表示正在直播, False 表示未开播, None 表示状态请求失败
         """
+        self.live_detection = None
         self.status_error_message = None
         try:
             _throttle_status_probe()
+            cached_room_id = self.room_id_cache.get() if self.room_id_cache else None
+            if cached_room_id:
+                detection = self._probe_reflow(cached_room_id)
+                if detection is not None and detection.is_fresh():
+                    self.adopt_detection(detection)
+                    return True
+                self.__room_id = None
+                self._page_live_at = None
+
             # 检查 room_id 是否可用
             if not self.room_id:
                 self.log.warning("无法获取 roomId，直播间可能已结束")
                 if not self.status_error_message:
                     self.status_error_message = "无法获取直播间信息，等待重试..."
                 return None
+
+            page_time, self._page_live_at = self._page_live_at, None
+            if page_time is not None:
+                detection = LiveDetection(self.__room_id, page_time, 'page')
+                if detection.is_fresh():
+                    self.adopt_detection(detection)
+                    return True
 
             # 添加防风控排队读取延迟
             if config.ANTI_DETECTION_ENABLED and config.ANTI_DETECTION_QUEUE_READ_DELAY > 0:
@@ -689,15 +794,19 @@ class DouyinLiveWebFetcher:
                 if user_id and not self._cached_anchor_id:
                     self._cached_anchor_id = user_id
 
-                is_live = room_status == 0
-                status_text = '正在直播' if is_live else '已结束'
-                self.log.debug(f"【{nickname or '未知主播'}】[{user_id or '未知ID'}]直播间：{status_text}")
-                return is_live
-            else:
-                # 没有 user 信息，但可以根据 room_status 判断
-                is_live = room_status == 0
-                self.log.debug(f"直播间状态：{'正在直播' if is_live else '已结束'}")
-                return is_live
+            enter_room_id = normalize_room_id(data.get('enter_room_id'))
+            resolved_room_id = enter_room_id or normalize_room_id(self.__room_id)
+            if resolved_room_id:
+                self._remember_room_id(resolved_room_id)
+
+            if room_status != 0:
+                return False
+            room_id = resolved_room_id or self.__room_id
+            now = time.time()
+            self.adopt_detection(LiveDetection(
+                room_id, now, 'enter', _platform_start(data, room_id, now),
+                self._cached_anchor_name, self._cached_anchor_id))
+            return True
 
         except Exception as e:
             if isinstance(e, requests.exceptions.RequestException):

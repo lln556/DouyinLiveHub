@@ -14,7 +14,7 @@ import websocket
 if TYPE_CHECKING:
     from services.room_manager import MonitoredRoom
 
-from crawler.fetcher import decompress_push_frame_payload
+from crawler.fetcher import LiveDetection, decompress_push_frame_payload
 from protobuf.douyin import (
     BindingGiftMessage,
     ChatMessage,
@@ -106,7 +106,10 @@ class WebDouyinLiveFetcher:
         self.log = get_logger("handlers", live_id)
 
         # 创建核心抓取器实例，传递代理与可选 Cookie 池凭证
-        fetcher_kwargs = dict(proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url)
+        fetcher_kwargs = dict(
+            proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url,
+            room_id_cache=getattr(monitored_room, 'room_id_cache', None),
+        )
         if douyin_cookie is not None:
             fetcher_kwargs['douyin_cookie'] = douyin_cookie
         if user_agent is not None:
@@ -126,8 +129,8 @@ class WebDouyinLiveFetcher:
         self.max_viewer_count = 0  # 峰值观看人数
         self.anchor_name = None  # 主播名称
 
-        # Cookie 被动测活信号（内存时间戳，不入库）
         self.ws_open_time = None    # WebSocket 连接建立时间
+        self.first_message_time = None
         self.last_chat_time = None  # 最近一条弹幕时间
         self.last_gift_time = None  # 最近一条礼物时间
 
@@ -208,6 +211,23 @@ class WebDouyinLiveFetcher:
     def status_error_message(self):
         return getattr(self._fetcher, "status_error_message", None)
 
+    def _record_opening_event(self, event_type, message, session_id):
+        try:
+            detection = self._fetcher.live_detection
+            if not isinstance(detection, LiveDetection):
+                return
+            self.data_service.log_system_event(
+                self.live_id, event_type, message, anchor_name=self.anchor_name,
+                data={
+                    'source': detection.source,
+                    'platform_start_at': detection.platform_start_at,
+                    'detected_at': detection.detected_at,
+                    'ws_open_at': self.ws_open_time,
+                    'first_message_at': self.first_message_time,
+                    'session_id': session_id,
+                })
+        except Exception as exc:
+            self.log.warning(f"开播计时写入失败: {type(exc).__name__}")
 
     def _wsOnMessage(self, ws, message):
         """处理WebSocket消息（重写原有方法）"""
@@ -227,6 +247,10 @@ class WebDouyinLiveFetcher:
 
             # 处理消息列表
             if response.messages_list:
+                first = getattr(self, 'ws_open_time', None) is not None and self.first_message_time is None
+                if first:
+                    self.first_message_time = time.time()
+                    opening_session_id = self.current_session_id
                 for msg in response.messages_list:
                     method = msg.method
                     self._fetcher.record_websocket_method(method)
@@ -251,6 +275,8 @@ class WebDouyinLiveFetcher:
                             gift_packet_sampler.sample_unhandled_method(method, msg.payload)
                     except Exception as e:
                         self.log.error(f"处理消息出错 [method={method}]: {e}")
+                if first:
+                    self._record_opening_event('first_message', '收到首条直播间消息', opening_session_id)
         except Exception as e:
             self.log.error(f"解析消息出错: {e}")
 
@@ -869,6 +895,7 @@ class WebDouyinLiveFetcher:
     def _wsOnOpen(self, ws):
         """WebSocket连接建立"""
         self.ws_open_time = time.time()
+        self.first_message_time = None
         self._fetcher.record_websocket_open()
         threading.Thread(target=self._fetcher._sendHeartbeat, daemon=True).start()
         self.log.success("WebSocket连接已建立")
@@ -879,15 +906,20 @@ class WebDouyinLiveFetcher:
 
         # 获取并更新主播信息
         try:
-            anchor_info = self._fetcher.anchor_info
+            detection = self._fetcher.live_detection
+            if isinstance(detection, LiveDetection):
+                anchor_info = {
+                    'anchor_name': detection.anchor_name or getattr(self.monitored_room, 'anchor_name', None),
+                    'anchor_id': detection.anchor_id,
+                }
+            else:
+                anchor_info = self._fetcher.anchor_info
             anchor_name = anchor_info.get('anchor_name')
             if anchor_name or anchor_info.get('anchor_id'):
                 data_service = self.monitored_room.manager.data_service
-                data_service.update_live_room(
-                    self.live_id,
-                    anchor_name=anchor_name,
-                    anchor_id=anchor_info.get('anchor_id')
-                )
+                data_service.update_live_room(self.live_id, **{
+                    key: anchor_info[key] for key in ('anchor_name', 'anchor_id') if anchor_info.get(key)
+                })
 
                 # 更新 MonitoredRoom 的 anchor_name
                 self.monitored_room.anchor_name = anchor_name
@@ -932,6 +964,7 @@ class WebDouyinLiveFetcher:
                         # 数据库锁可能发现另一连接已建场；此时仍是续接。
                         self._restore_session_data(new_session)
         data_service.update_live_room_status(self.live_id, 'monitoring')
+        self._record_opening_event('ws_open', '直播间连接已建立', self.current_session_id)
         self._emit_room_stats_throttled()
 
     def _wsOnError(self, ws, error):

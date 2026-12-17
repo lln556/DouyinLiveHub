@@ -956,6 +956,7 @@ def test_poll_always_closes_temp_fetcher_and_waits_interruptibly(monkeypatch, st
     room = room_manager_module.MonitoredRoom("123", manager)
     temp = SimpleNamespace(close=Mock(), status_error_message="代理连接异常")
     temp.anchor_info = {"anchor_name": "anchor", "anchor_id": "42"}
+    temp._cached_anchor_id = "42" if status is True else None
 
     def get_status():
         if status == "exception":
@@ -963,7 +964,7 @@ def test_poll_always_closes_temp_fetcher_and_waits_interruptibly(monkeypatch, st
         return status
 
     temp.get_room_status = get_status
-    monkeypatch.setattr("crawler.DouyinLiveWebFetcher", lambda *a: temp)
+    monkeypatch.setattr("crawler.DouyinLiveWebFetcher", lambda *a, **kw: temp)
     waits = []
 
     def wait(interval):
@@ -1014,27 +1015,23 @@ def test_poll_debounces_empty_status_after_confirmed_offline(monkeypatch, initia
     error = "直播间接口返回异常，等待重试..."
     statuses = ([False] if not initial_confirmed_offline else []) + [None, None, None, False, None, None]
     expected = ([waiting] if not initial_confirmed_offline else []) + [waiting, waiting, error, waiting, waiting, waiting]
-    probes = iter(statuses)
-    fetchers = []
-
-    def create(*args):
-        fetcher = SimpleNamespace(get_room_status=lambda: next(probes),
-                                  status_error_message=error, close=Mock())
-        fetchers.append(fetcher)
-        return fetcher
+    fetcher = Mock(get_room_status=Mock(side_effect=statuses), status_error_message=error,
+                   _cached_anchor_id=None, _cached_anchor_name=None)
+    waits = []
 
     def wait(interval):
-        if len(fetchers) == len(statuses):
+        waits.append(interval)
+        if len(waits) >= len(statuses):
             room.shutdown_event.set()
             return True
         return False
 
-    monkeypatch.setattr("crawler.DouyinLiveWebFetcher", create)
+    monkeypatch.setattr(room, "_create_temp_fetcher", lambda *args: fetcher)
     monkeypatch.setattr(room.shutdown_event, "wait", wait)
     assert room._poll_room_status(initial_confirmed_offline=initial_confirmed_offline) is False
+    fetcher.close.assert_called_once()
     assert [update[2] for update in manager.data_service.status_updates] == expected
     assert all(update[1] == "offline" for update in manager.data_service.status_updates)
-    assert all(fetcher.close.call_count == 1 for fetcher in fetchers)
 
 
 def test_status_probe_throttle_disabled_does_not_sleep_or_read_clock(monkeypatch):
