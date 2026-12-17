@@ -84,3 +84,37 @@ def test_unknown_retries_are_bounded_and_confirmed_offline_resets_budget(room, m
     assert room._poll_room_status() is True
     assert waits == [3, 5, 90, 90, 3]
     assert room.offline_check_count == 1
+
+
+def test_peak_requires_distinct_recent_days_and_wraps_midnight(room, monkeypatch):
+    from services import live_poll
+
+    now = datetime(2026, 12, 17, 0, 5, tzinfo=CHINA_TZ)
+    monkeypatch.setattr(live_poll, 'get_china_now', lambda: now)
+    monkeypatch.setattr(config, 'MONITOR_PEAK_POLL_INTERVAL', 12)
+    service = room.manager.data_service
+    service.get_live_sessions.return_value = [
+        SimpleNamespace(start_time=datetime(2026, 12, 16, 23, 55)),
+        SimpleNamespace(start_time=datetime(2026, 12, 16, 23, 57)),
+        SimpleNamespace(start_time=datetime(2026, 11, 10, 0, 7)),
+    ]
+    assert live_poll.LivePollSchedule(service, room.live_id).next_delay(0) == 90
+    service.get_live_sessions.return_value.append(SimpleNamespace(start_time=now - timedelta(days=2)))
+    schedule = live_poll.LivePollSchedule(service, room.live_id)
+    assert schedule.next_delay(0) == 12
+    assert schedule.next_delay(1) == 3
+    assert schedule.next_delay(3) == 90
+    now += timedelta(hours=2)
+    assert schedule.next_delay(0) == 90
+
+
+def test_no_history_or_disabled_prediction_preserves_configured_interval(room, monkeypatch):
+    from services.live_poll import LivePollSchedule
+
+    service = room.manager.data_service
+    service.get_live_sessions.side_effect = RuntimeError('offline')
+    assert LivePollSchedule(service, room.live_id).next_delay(0) == 90
+    monkeypatch.setattr(config, 'MONITOR_PEAK_POLL_INTERVAL', 0)
+    monkeypatch.setattr(config, 'MONITOR_STATUS_POLL_INTERVAL', 2)
+    schedule = LivePollSchedule(service, room.live_id)
+    assert schedule.next_delay(0) == schedule.next_delay(2) == 2
