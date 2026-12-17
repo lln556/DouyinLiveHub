@@ -8,6 +8,7 @@ from collections import deque
 from typing import Dict, Optional
 
 import config
+from crawler.reflow import RoomIdCache
 from services.data_service import DataService
 from services.live_poll import LivePollSchedule
 from models.database import LiveRoom, get_china_now
@@ -33,6 +34,7 @@ class MonitoredRoom:
 
         self.fetcher = None  # WebDouyinLiveFetcher实例
         self._pending_detection = None
+        self.room_id_cache = RoomIdCache()
         self.thread = None  # 监控线程
         self.shutdown_event = threading.Event()  # 关闭事件
         self.lifecycle_lock = threading.Lock()  # 保护启动/停止生命周期，避免重复启动线程
@@ -90,6 +92,8 @@ class MonitoredRoom:
     def stop(self, manual: bool = True):
         """停止监控"""
         self.shutdown_event.set()
+        self._pending_detection = None
+        self.room_id_cache.clear()
 
         # 停止 fetcher（如果存在且已启动）
         # 检查 fetcher 是否已初始化并尝试安全停止
@@ -204,10 +208,12 @@ class MonitoredRoom:
                 and previous.douyin_cookie == cookie and previous.user_agent == user_agent
                 and previous.proxy_enabled == enabled and previous.proxy_url == proxy):
             previous.reset_probe()
+            previous.room_id_cache = self.room_id_cache
             return previous
         return DouyinLiveWebFetcher(
             self.live_id, douyin_cookie=cookie, user_agent=user_agent,
-            proxy_enabled=enabled, proxy_url=proxy)
+            proxy_enabled=enabled, proxy_url=proxy,
+            room_id_cache=self.room_id_cache)
 
     def _monitor_loop(self):
         """监控循环（支持自动重连）"""
@@ -244,6 +250,10 @@ class MonitoredRoom:
                             self.socketio,
                             self
                         )
+
+                    core = getattr(self.fetcher, '_fetcher', self.fetcher)
+                    if hasattr(core, 'room_id_cache'):
+                        core.room_id_cache = self.room_id_cache
 
                     if detection and detection.is_fresh():
                         self.fetcher._fetcher.adopt_detection(detection)
@@ -439,6 +449,7 @@ class MonitoredRoom:
                         break
         finally:
             self._pending_detection = None
+            self.room_id_cache.clear()
             if not self._has_been_replaced():
                 self._release_cookie_binding()
             # 线程退出时确保状态正确，防止竞争条件导致状态残留

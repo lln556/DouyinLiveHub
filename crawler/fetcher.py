@@ -27,6 +27,7 @@ import requests
 import websocket
 from py_mini_racer import MiniRacer
 
+from .reflow import RoomIdCache, is_reflow_enabled, normalize_room_id, probe_reflow
 from .signature import get__ac_signature
 from protobuf.douyin import *
 from urllib3.util.url import parse_url
@@ -293,7 +294,7 @@ class DouyinLiveWebFetcher:
         'WebcastEmojiChatMessage',
     }
 
-    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None, user_agent=None):
+    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None, user_agent=None, room_id_cache=None):
         """
         直播间弹幕抓取对象
         :param live_id: 直播间的直播id，打开直播间web首页的链接如：https://live.douyin.com/261378947940，
@@ -303,6 +304,7 @@ class DouyinLiveWebFetcher:
         :param proxy_url: 代理URL（None则从配置文件读取）
         :param douyin_cookie: 已登录 live.douyin.com 后取得的 Cookie（None则从配置文件读取）
         :param user_agent: 可选独立 User-Agent（None则使用全局默认配置）
+        :param room_id_cache: 可选单房间 room_id 缓存实例
         """
         # 默认JS文件路径
         if abogus_file is None:
@@ -311,6 +313,7 @@ class DouyinLiveWebFetcher:
         self.abogus_file = abogus_file
         self.__ttwid = None
         self.__room_id = None
+        self.room_id_cache = room_id_cache
         self.live_detection = None
         self._page_live_at = None
         self._cached_anchor_name = None  # 缓存主播名字
@@ -508,6 +511,7 @@ class DouyinLiveWebFetcher:
                 self.__room_id = None
                 return None
 
+            self._remember_room_id(self.__room_id)
             return self.__room_id
 
     @property
@@ -644,6 +648,32 @@ class DouyinLiveWebFetcher:
         url = urllib.parse.urlencode(url_params)
         return _call_js(self.abogus_file, "get_ab", url, self.user_agent)
 
+    def _remember_room_id(self, room_id):
+        if self.room_id_cache is not None:
+            self.room_id_cache.set(room_id)
+
+    def _probe_reflow(self, room_id: str):
+        proxies = self.proxies if (self.proxy_enabled and self.proxies) else None
+        try:
+            hit = probe_reflow(
+                room_id,
+                user_agent=self.user_agent,
+                proxies=proxies,
+            )
+        except Exception as exc:
+            self.log.debug(f"Reflow 探测失败，回退常规状态检测: {type(exc).__name__}")
+            return None
+        if hit is None:
+            return None
+        return LiveDetection(
+            hit.room_id,
+            hit.detected_at,
+            'reflow',
+            hit.platform_start_at,
+            hit.anchor_name,
+            hit.anchor_id,
+        )
+
     def adopt_detection(self, detection: LiveDetection):
         self.live_detection = detection
         self.__room_id = detection.room_id
@@ -668,6 +698,19 @@ class DouyinLiveWebFetcher:
         self.status_error_message = None
         try:
             _throttle_status_probe()
+            reflow_attempted = False
+            if is_reflow_enabled() and self.room_id_cache is not None:
+                cached_room_id = self.room_id_cache.get()
+                if cached_room_id:
+                    reflow_attempted = True
+                    detection = self._probe_reflow(cached_room_id)
+                    if detection is not None and detection.is_fresh():
+                        self.adopt_detection(detection)
+                        return True
+            if reflow_attempted:
+                self.__room_id = None
+                self._page_live_at = None
+
             # 检查 room_id 是否可用
             if not self.room_id:
                 self.log.warning("无法获取 roomId，直播间可能已结束")
@@ -754,10 +797,14 @@ class DouyinLiveWebFetcher:
                 if user_id and not self._cached_anchor_id:
                     self._cached_anchor_id = user_id
 
+            enter_room_id = normalize_room_id(data.get('enter_room_id'))
+            resolved_room_id = enter_room_id or normalize_room_id(self.__room_id)
+            if resolved_room_id:
+                self._remember_room_id(resolved_room_id)
+
             if room_status != 0:
                 return False
-            fresh_id = str(data.get('enter_room_id') or '')
-            room_id = fresh_id if re.fullmatch(r'[1-9][0-9]*', fresh_id) else self.__room_id
+            room_id = resolved_room_id or self.__room_id
             now = time.time()
             self.adopt_detection(LiveDetection(
                 room_id, now, 'enter', _platform_start(data, room_id, now),
