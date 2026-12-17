@@ -106,7 +106,10 @@ class WebDouyinLiveFetcher:
         self.log = get_logger("handlers", live_id)
 
         # 创建核心抓取器实例，传递代理与可选 Cookie 池凭证
-        fetcher_kwargs = dict(proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url)
+        fetcher_kwargs = dict(
+            proxy_enabled=self.proxy_enabled, proxy_url=self.proxy_url,
+            room_id_cache=getattr(monitored_room, 'room_id_cache', None),
+        )
         if douyin_cookie is not None:
             fetcher_kwargs['douyin_cookie'] = douyin_cookie
         if user_agent is not None:

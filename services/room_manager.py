@@ -208,7 +208,6 @@ class MonitoredRoom:
                 and previous.douyin_cookie == cookie and previous.user_agent == user_agent
                 and previous.proxy_enabled == enabled and previous.proxy_url == proxy):
             previous.reset_probe()
-            previous.room_id_cache = self.room_id_cache
             return previous
         return DouyinLiveWebFetcher(
             self.live_id, douyin_cookie=cookie, user_agent=user_agent,
@@ -250,10 +249,6 @@ class MonitoredRoom:
                             self.socketio,
                             self
                         )
-
-                    core = getattr(self.fetcher, '_fetcher', self.fetcher)
-                    if hasattr(core, 'room_id_cache'):
-                        core.room_id_cache = self.room_id_cache
 
                     if detection and detection.is_fresh():
                         self.fetcher._fetcher.adopt_detection(detection)

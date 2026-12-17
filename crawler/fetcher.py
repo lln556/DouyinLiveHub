@@ -27,7 +27,7 @@ import requests
 import websocket
 from py_mini_racer import MiniRacer
 
-from .reflow import RoomIdCache, is_reflow_enabled, normalize_room_id, probe_reflow
+from .reflow import RoomIdCache, normalize_room_id, probe_reflow
 from .signature import get__ac_signature
 from protobuf.douyin import *
 from urllib3.util.url import parse_url
@@ -294,7 +294,8 @@ class DouyinLiveWebFetcher:
         'WebcastEmojiChatMessage',
     }
 
-    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None, douyin_cookie=None, user_agent=None, room_id_cache=None):
+    def __init__(self, live_id, abogus_file=None, proxy_enabled=None, proxy_url=None,
+                 douyin_cookie=None, user_agent=None, room_id_cache: RoomIdCache | None = None):
         """
         直播间弹幕抓取对象
         :param live_id: 直播间的直播id，打开直播间web首页的链接如：https://live.douyin.com/261378947940，
@@ -698,16 +699,12 @@ class DouyinLiveWebFetcher:
         self.status_error_message = None
         try:
             _throttle_status_probe()
-            reflow_attempted = False
-            if is_reflow_enabled() and self.room_id_cache is not None:
-                cached_room_id = self.room_id_cache.get()
-                if cached_room_id:
-                    reflow_attempted = True
-                    detection = self._probe_reflow(cached_room_id)
-                    if detection is not None and detection.is_fresh():
-                        self.adopt_detection(detection)
-                        return True
-            if reflow_attempted:
+            cached_room_id = self.room_id_cache.get() if self.room_id_cache else None
+            if cached_room_id:
+                detection = self._probe_reflow(cached_room_id)
+                if detection is not None and detection.is_fresh():
+                    self.adopt_detection(detection)
+                    return True
                 self.__room_id = None
                 self._page_live_at = None
 

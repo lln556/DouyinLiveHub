@@ -432,3 +432,30 @@ def test_reflow_switches_to_new_id_and_stays_isolated_per_monitor(room, reflow_h
         assert not other._poll_room_status()
         assert http.calls[-2:] == ['page', 'enter']
     assert len(http.probes) == 2
+
+
+def test_reflow_hit_does_not_extend_cache_lifetime(room, reflow_http, monkeypatch):
+    http = reflow_http
+    clock = Mock(return_value=1000)
+    monkeypatch.setattr(time, 'monotonic', clock)
+    monkeypatch.setattr(room.shutdown_event, 'wait', lambda delay: True)
+    assert not room._poll_room_status()
+    clock.return_value += 299
+    assert room._poll_room_status()
+    assert room._pending_detection.source == 'reflow'
+    clock.return_value += 1
+    http.page = {'roomId': NEW_ID, 'status_str': '2'}
+    assert room._poll_room_status()
+    assert room._pending_detection.room_id == NEW_ID
+    assert http.calls == ['page', 'enter', 'reflow', 'page']
+
+
+def test_stopped_monitor_does_not_reuse_previous_session(room, reflow_http, monkeypatch):
+    monkeypatch.setattr(room.shutdown_event, 'wait', lambda delay: True)
+    assert not room._poll_room_status()
+    room.stop(manual=False)
+    room.shutdown_event.clear()
+    reflow_http.page = {'roomId': NEW_ID, 'status_str': '2'}
+    assert room._poll_room_status()
+    assert room._pending_detection.room_id == NEW_ID
+    assert reflow_http.calls == ['page', 'enter', 'page']

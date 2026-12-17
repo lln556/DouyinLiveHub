@@ -1,6 +1,4 @@
-"""Reflow opening probe and per-room session ID cache."""
 from dataclasses import dataclass
-import math
 import re
 import threading
 import time
@@ -13,7 +11,6 @@ import config
 
 REFLOW_INFO_URL = 'https://webcast.amemv.com/webcast/room/reflow/info/'
 REFLOW_TIMEOUT = (2, 3)
-DEFAULT_REFLOW_CACHE_TTL = 300
 DEFAULT_REFLOW_USER_AGENT = 'Mozilla/5.0'
 
 _ROOM_ID_RE = re.compile(r'[1-9][0-9]*')
@@ -34,7 +31,6 @@ def _is_strict_int(value) -> bool:
 
 
 def normalize_room_id(value) -> Optional[str]:
-    """Return canonical positive numeric room_id string, or None if invalid."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
@@ -44,81 +40,34 @@ def normalize_room_id(value) -> Optional[str]:
     return None
 
 
-def is_reflow_enabled() -> bool:
-    return bool(getattr(config, 'MONITOR_REFLOW_ENABLED', False))
-
-
-def _coerce_ttl(raw, default: float) -> float:
-    if isinstance(raw, bool):
-        return default
-    try:
-        ttl = float(raw)
-    except (TypeError, ValueError):
-        return default
-    if not math.isfinite(ttl):
-        return default
-    return max(0.0, ttl)
-
-
-def default_reflow_cache_ttl() -> float:
-    raw = getattr(config, 'MONITOR_REFLOW_CACHE_TTL', DEFAULT_REFLOW_CACHE_TTL)
-    return _coerce_ttl(raw, float(DEFAULT_REFLOW_CACHE_TTL))
-
-
 class RoomIdCache:
-    """In-memory per-room cache storing only one validated numeric room_id and monotonic TTL."""
+    """One monitor's last page or enter ID. Reflow hits never renew it."""
 
-    __slots__ = ('_ttl', '_room_id', '_updated_at', '_entry_ttl', '_lock')
+    __slots__ = ('_room_id', '_updated_at', '_lock')
 
-    def __init__(self, ttl: Optional[float] = None):
-        self._ttl = ttl
-        self._room_id: Optional[str] = None
-        self._updated_at: Optional[float] = None
-        self._entry_ttl: Optional[float] = None
+    def __init__(self):
+        self._room_id: str | None = None
+        self._updated_at = 0.0
         self._lock = threading.Lock()
 
-    def _effective_ttl(self, ttl: Optional[float] = None) -> float:
-        if ttl is not None:
-            return _coerce_ttl(ttl, 0.0)
-        if self._ttl is not None:
-            return _coerce_ttl(self._ttl, 0.0)
-        return default_reflow_cache_ttl()
-
-    def get(self, now: Optional[float] = None) -> Optional[str]:
-        current = time.monotonic() if now is None else float(now)
+    def get(self) -> str | None:
         with self._lock:
-            if self._room_id is None or self._updated_at is None:
-                return None
-            ttl = self._effective_ttl(self._entry_ttl)
-            if ttl <= 0.0 or current < self._updated_at or (current - self._updated_at) >= ttl:
+            age = time.monotonic() - self._updated_at
+            if not config.MONITOR_REFLOW_ENABLED or not 0 <= age < config.MONITOR_REFLOW_CACHE_TTL:
                 self._room_id = None
-                self._updated_at = None
-                self._entry_ttl = None
-                return None
             return self._room_id
 
-    def set(self, room_id, *, ttl: Optional[float] = None, now: Optional[float] = None) -> bool:
-        normalized = normalize_room_id(room_id)
-        if normalized is None:
-            return False
-        effective_ttl = self._effective_ttl(ttl)
-        current = time.monotonic() if now is None else float(now)
+    def set(self, room_id: str) -> None:
         with self._lock:
-            if effective_ttl <= 0.0:
+            if config.MONITOR_REFLOW_ENABLED and config.MONITOR_REFLOW_CACHE_TTL > 0:
+                self._room_id = normalize_room_id(room_id)
+                self._updated_at = time.monotonic()
+            else:
                 self._room_id = None
-                self._updated_at = None
-                self._entry_ttl = None
-                return False
-            self._room_id = normalized
-            self._updated_at = current
-            self._entry_ttl = ttl
-            return True
 
     def clear(self) -> None:
         with self._lock:
             self._room_id = None
-            self._updated_at = None
-            self._entry_ttl = None
 
 
 def _has_business_error(mapping: dict) -> bool:
@@ -131,8 +80,7 @@ def _has_business_error(mapping: dict) -> bool:
     return isinstance(prompts, str) and bool(prompts.strip())
 
 
-def parse_reflow_response(payload, expected_room_id, now: Optional[float] = None) -> Optional[ReflowHit]:
-    """Validate Reflow JSON payload strictly; return ReflowHit only on confirmed live match."""
+def parse_reflow_response(payload, expected_room_id: str) -> Optional[ReflowHit]:
     expected = normalize_room_id(expected_room_id)
     if expected is None or not isinstance(payload, dict):
         return None
@@ -160,7 +108,7 @@ def parse_reflow_response(payload, expected_room_id, now: Optional[float] = None
     if any(normalize_room_id(raw_id) != expected for raw_id in present_ids):
         return None
 
-    detected_at = time.time() if now is None else float(now)
+    detected_at = time.time()
 
     platform_start_at = None
     raw_start = room.get('start_time')
@@ -196,9 +144,7 @@ def probe_reflow(
     *,
     user_agent: Optional[str] = None,
     proxies: Optional[dict] = None,
-    timeout=REFLOW_TIMEOUT,
 ) -> Optional[ReflowHit]:
-    """Send an unauthenticated Reflow info probe for a cached numeric room_id."""
     normalized = normalize_room_id(room_id)
     if normalized is None:
         return None
@@ -212,24 +158,18 @@ def probe_reflow(
         'room_id': normalized,
         'room_id_str': normalized,
     }
-    response = requests.get(
+    with requests.get(
         REFLOW_INFO_URL,
         params=params,
         headers={'User-Agent': ua},
         proxies=proxies,
-        timeout=timeout,
+        timeout=REFLOW_TIMEOUT,
         allow_redirects=False,
-    )
-    try:
-        status_code = getattr(response, 'status_code', None)
-        if not _is_strict_int(status_code) or status_code != 200:
+    ) as response:
+        if response.status_code != 200:
             return None
         try:
             payload = response.json()
-        except (ValueError, TypeError):
+        except ValueError:
             return None
         return parse_reflow_response(payload, normalized)
-    finally:
-        close = getattr(response, 'close', None)
-        if callable(close):
-            close()
